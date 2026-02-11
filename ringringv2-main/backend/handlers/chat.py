@@ -92,9 +92,12 @@ def handle_chat(body):
         conversation_style=style_prompt
     ) + user_memory_prompt + session_history_prompt + conversation_profile_prompt + custom_scenario_prompt + speech_structure_prompt + correction_focus_prompt + calendar_prompt
 
+    # Keep only recent turns to control token cost and latency.
+    recent_messages = messages[-12:] if len(messages) > 12 else messages
+
     claude_messages = [
         {'role': m.get('role', 'user'), 'content': m.get('content', '')}
-        for m in messages
+        for m in recent_messages
     ]
     if not claude_messages:
         claude_messages = [{'role': 'user', 'content': "Hello, let's start our English practice session."}]
@@ -152,14 +155,18 @@ def handle_analyze(body):
     if not messages:
         return error_response('No messages to analyze')
 
+    recent_messages = messages[-20:] if len(messages) > 20 else messages
+
     conversation_text = '\n'.join(
         f"{m.get('role', m.get('speaker', 'user'))}: {m.get('content', m.get('en', ''))}"
-        for m in messages if m.get('role', m.get('speaker')) in ['user', 'assistant']
+        for m in recent_messages
+        if m.get('role', m.get('speaker')) in ['user', 'assistant', 'ai']
     )
+    conversation_text = conversation_text[-8000:]
 
     user_text = ' '.join(
         m.get('content', m.get('en', ''))
-        for m in messages if m.get('role', m.get('speaker')) == 'user'
+        for m in recent_messages if m.get('role', m.get('speaker')) == 'user'
     ).lower()
 
     filler_words = ['um', 'uh', 'like', 'you know', 'basically', 'actually', 'literally', 'i mean', 'so', 'well', 'kind of', 'sort of']
@@ -172,7 +179,7 @@ def handle_analyze(body):
             accept='application/json',
             body=json.dumps({
                 'anthropic_version': 'bedrock-2023-05-31',
-                'max_tokens': 1500,
+                'max_tokens': 900,
                 'messages': [{'role': 'user', 'content': ANALYSIS_PROMPT.format(conversation=conversation_text)}]
             })
         )

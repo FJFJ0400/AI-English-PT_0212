@@ -1,15 +1,23 @@
-"""
-사용량 핸들러
-Usage tracking handlers
+﻿"""
+Usage tracking handlers.
 """
 
+from config import DAILY_ANALYZE_LIMIT, DAILY_CHAT_LIMIT, DAILY_TTS_LIMIT
 from utils.aws_clients import get_dynamodb_table
-from utils.response import success_response, error_response
-from utils.time_utils import get_now, get_ttl, get_kst_date
+from utils.response import error_response, success_response
+from utils.time_utils import get_kst_date, get_now, get_ttl
+
+
+def _default_limits():
+    return {
+        'dailyChatCount': DAILY_CHAT_LIMIT,
+        'dailyTtsCount': DAILY_TTS_LIMIT,
+        'dailyAnalyzeCount': DAILY_ANALYZE_LIMIT
+    }
 
 
 def handle_get_usage(body):
-    """사용자 사용량 조회"""
+    """Return daily usage counters for user/device."""
     user_id = body.get('userId') or body.get('deviceId')
     if not user_id:
         return error_response('userId or deviceId is required')
@@ -21,59 +29,46 @@ def handle_get_usage(body):
             Key={'PK': f'DEVICE#{user_id}', 'SK': f'USAGE#{today}'}
         )
         item = response.get('Item')
+        limits = _default_limits()
 
-        # 기본 사용량 및 제한
-        default_limits = {
-            'dailyChatCount': 50,
-            'dailyTtsCount': 100,
-            'dailyAnalyzeCount': 10
+        usage = {
+            'chatCount': int((item or {}).get('chatCount', 0)),
+            'ttsCount': int((item or {}).get('ttsCount', 0)),
+            'analyzeCount': int((item or {}).get('analyzeCount', 0)),
+            'date': today,
+            'plan': (item or {}).get('plan', 'free'),
+            'limits': limits,
+            'resetTime': f'{today}T00:00:00+09:00'
         }
 
-        if item:
-            usage = {
-                'chatCount': int(item.get('chatCount', 0)),
-                'ttsCount': int(item.get('ttsCount', 0)),
-                'analyzeCount': int(item.get('analyzeCount', 0)),
-                'date': today,
-                'plan': item.get('plan', 'free'),
-                'limits': default_limits,
-                'resetTime': f'{today}T00:00:00+09:00'
-            }
-        else:
-            usage = {
-                'chatCount': 0,
-                'ttsCount': 0,
-                'analyzeCount': 0,
-                'date': today,
-                'plan': 'free',
-                'limits': default_limits,
-                'resetTime': f'{today}T00:00:00+09:00'
-            }
-
         return success_response(usage)
-    except Exception as e:
-        print(f"Get usage error: {str(e)}")
-        return error_response(str(e), 500)
+    except Exception as exc:
+        print(f'Get usage error: {exc}')
+        return error_response(str(exc), 500)
 
 
 def handle_increment_usage(body):
-    """사용량 증가"""
+    """Atomically increment usage counter by usageType."""
     user_id = body.get('userId') or body.get('deviceId')
     usage_type = body.get('usageType', 'chat')
 
     if not user_id:
         return error_response('userId or deviceId is required')
 
+    if usage_type not in {'chat', 'tts', 'analyze'}:
+        return error_response('usageType must be one of: chat, tts, analyze')
+
     today = get_kst_date()
     count_field = f'{usage_type}Count'
 
     try:
         table = get_dynamodb_table()
-
-        # Atomic increment
         response = table.update_item(
             Key={'PK': f'DEVICE#{user_id}', 'SK': f'USAGE#{today}'},
-            UpdateExpression=f'SET {count_field} = if_not_exists({count_field}, :zero) + :inc, updatedAt = :now, #ttl = :ttl',
+            UpdateExpression=(
+                f'SET {count_field} = if_not_exists({count_field}, :zero) + :inc, '
+                'updatedAt = :now, #ttl = :ttl'
+            ),
             ExpressionAttributeNames={'#ttl': 'ttl'},
             ExpressionAttributeValues={
                 ':zero': 0,
@@ -93,6 +88,6 @@ def handle_increment_usage(body):
             'analyzeCount': int(item.get('analyzeCount', 0)),
             'date': today
         })
-    except Exception as e:
-        print(f"Increment usage error: {str(e)}")
-        return error_response(str(e), 500)
+    except Exception as exc:
+        print(f'Increment usage error: {exc}')
+        return error_response(str(exc), 500)

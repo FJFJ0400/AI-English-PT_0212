@@ -13,7 +13,7 @@ from datetime import datetime
 from urllib.parse import quote
 
 import boto3
-from config import S3_BUCKET
+from config import MAX_AUDIO_BYTES, MAX_TEXT_CHARS, S3_BUCKET
 from utils.aws_clients import (
     get_dynamodb_table, get_polly, get_transcribe, get_s3,
     get_elevenlabs_api_key
@@ -21,7 +21,7 @@ from utils.aws_clients import (
 from utils.cache import make_cache_key, get_tts_cache
 from utils.response import success_response, error_response
 from utils.time_utils import get_now, get_ttl
-from utils.validation import validate_required
+from utils.validation import estimate_base64_size, validate_required
 
 
 def _latency_ms(started_at):
@@ -35,6 +35,8 @@ def handle_stt(body):
 
     if not audio_base64:
         return error_response('No audio data provided')
+    if estimate_base64_size(audio_base64) > MAX_AUDIO_BYTES:
+        return error_response(f'audio is too large (max {MAX_AUDIO_BYTES} bytes)')
 
     try:
         audio_data = base64.b64decode(audio_base64)
@@ -91,6 +93,8 @@ def handle_tts(body):
 
     if not text:
         return error_response('No text provided')
+    if len(text) > MAX_TEXT_CHARS:
+        return error_response(f'text is too long (max {MAX_TEXT_CHARS} chars)')
 
     voice_map = {
         ('us', 'female'): 'EXAVITQu4vr4xnSDxMaL',
@@ -287,6 +291,14 @@ def handle_clone_voice(body):
     user_id = body.get('userId')
     audio_base64 = body.get('audio', '')
     voice_name = body.get('voiceName', 'Custom Voice')
+    if not isinstance(voice_name, str) or len(voice_name.strip()) == 0:
+        return error_response('voiceName must be a non-empty string')
+    if len(voice_name) > 64:
+        return error_response('voiceName is too long (max 64 chars)')
+
+    estimated_size = estimate_base64_size(audio_base64)
+    if estimated_size > MAX_AUDIO_BYTES:
+        return error_response(f'audio is too large (max {MAX_AUDIO_BYTES} bytes)')
 
     try:
         api_key = get_elevenlabs_api_key()
@@ -382,6 +394,8 @@ def handle_tts_custom_voice(body):
 
     if not text:
         return error_response('No text provided')
+    if len(text) > MAX_TEXT_CHARS:
+        return error_response(f'text is too long (max {MAX_TEXT_CHARS} chars)')
     if not voice_id:
         return error_response('No voice ID provided')
 

@@ -6,10 +6,11 @@ Pet character management handlers
 import base64
 import time
 
-from config import S3_BUCKET
+from config import MAX_IMAGE_BYTES, S3_BUCKET
 from utils.aws_clients import get_dynamodb_table, get_s3
 from utils.response import success_response, error_response
 from utils.time_utils import get_now, get_ttl
+from utils.validation import estimate_base64_size
 
 
 def handle_upload_pet_image(body):
@@ -19,6 +20,8 @@ def handle_upload_pet_image(body):
         return error_response('userId/deviceId and image are required')
 
     image_base64 = body.get('image', '')
+    if estimate_base64_size(image_base64) > MAX_IMAGE_BYTES:
+        return error_response(f'image is too large (max {MAX_IMAGE_BYTES} bytes)')
 
     try:
         # Base64 이미지 디코딩

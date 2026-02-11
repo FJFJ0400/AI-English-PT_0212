@@ -1,80 +1,212 @@
-"""
-Ringle AI English Learning Backend
-메인 Lambda 핸들러 - 라우팅만 담당
-
-리팩토링 후 구조:
-├── lambda_function.py    # 이 파일 - 엔트리포인트
-├── config.py             # 설정 및 상수
-├── handlers/             # API 핸들러
-│   ├── chat.py           # 대화/분석
-│   ├── tts_stt.py        # 음성 처리
-│   ├── session.py        # 세션 관리
-│   ├── settings.py       # 사용자 설정
-│   ├── memory.py         # 사용자 메모리
-│   ├── pet.py            # 펫 관리
-│   ├── tutor.py          # 커스텀 튜터
-│   ├── scenario.py       # 대화 시나리오
-│   ├── schedule.py       # 전화 예약
-│   └── usage.py          # 사용량
-├── utils/                # 유틸리티
-│   ├── aws_clients.py    # AWS 클라이언트
-│   ├── response.py       # 응답 헬퍼
-│   ├── time_utils.py     # 시간 유틸
-│   └── validation.py     # 입력 검증
-└── prompts/              # AI 프롬프트
-    ├── system.py         # 시스템 프롬프트
-    ├── analysis.py       # 분석 프롬프트
-    └── correction.py     # 교정 프롬프트
+﻿"""
+Ringle AI English Learning Backend Lambda entrypoint.
 """
 
+import base64
 import json
-from utils.response import make_response, error_response
+import uuid
+
+from config import (
+    ACTION_RATE_LIMITS,
+    BACKEND_API_KEY,
+    ENFORCE_DAILY_USAGE_LIMITS,
+    GLOBAL_RATE_LIMIT_REQUESTS,
+    GLOBAL_RATE_LIMIT_WINDOW_SECONDS,
+    MAX_REQUEST_BODY_BYTES,
+    RATE_LIMIT_KEY_MAX_ITEMS,
+    get_cors_headers
+)
 from handlers import ACTION_HANDLERS
+from utils.cache import SlidingWindowRateLimiter
+from utils.response import (
+    clear_runtime_context,
+    error_response,
+    make_response,
+    set_runtime_context
+)
+from utils.validation import get_user_id, validate_action_payload
+from utils.usage_guard import enforce_usage_quota
+
+
+_GLOBAL_RATE_LIMITER = SlidingWindowRateLimiter(
+    max_requests=GLOBAL_RATE_LIMIT_REQUESTS,
+    window_seconds=GLOBAL_RATE_LIMIT_WINDOW_SECONDS,
+    max_keys=RATE_LIMIT_KEY_MAX_ITEMS
+)
+
+_ACTION_LIMITERS = {
+    action: SlidingWindowRateLimiter(
+        max_requests=limits['max_requests'],
+        window_seconds=limits['window_seconds'],
+        max_keys=RATE_LIMIT_KEY_MAX_ITEMS
+    )
+    for action, limits in ACTION_RATE_LIMITS.items()
+}
+
+
+def _normalize_headers(event):
+    headers = event.get('headers') or {}
+    normalized = {}
+    if isinstance(headers, dict):
+        for key, value in headers.items():
+            if isinstance(key, str):
+                normalized[key.lower()] = value
+    return normalized
+
+
+def _resolve_request_id(event, context):
+    headers = _normalize_headers(event)
+    incoming = headers.get('x-request-id')
+    if incoming and isinstance(incoming, str):
+        return incoming[:128]
+
+    if context and getattr(context, 'aws_request_id', None):
+        return str(context.aws_request_id)
+
+    return str(uuid.uuid4())
+
+
+def _extract_raw_body(event):
+    body = event.get('body')
+    if body is None:
+        return '{}'
+
+    if isinstance(body, dict):
+        return json.dumps(body, ensure_ascii=False)
+
+    if not isinstance(body, str):
+        return str(body)
+
+    if event.get('isBase64Encoded'):
+        try:
+            decoded = base64.b64decode(body)
+            return decoded.decode('utf-8')
+        except Exception as exc:
+            raise ValueError('Invalid base64 encoded request body') from exc
+
+    return body
+
+
+def _body_size_bytes(raw_body):
+    if raw_body is None:
+        return 0
+    if isinstance(raw_body, bytes):
+        return len(raw_body)
+    return len(str(raw_body).encode('utf-8'))
+
+
+def _source_key(event, body):
+    user_id = get_user_id(body)
+    if user_id:
+        return f'user:{user_id}'
+
+    headers = _normalize_headers(event)
+    forwarded_for = headers.get('x-forwarded-for')
+    if isinstance(forwarded_for, str) and forwarded_for.strip():
+        source_ip = forwarded_for.split(',')[0].strip()
+        if source_ip:
+            return f'ip:{source_ip}'
+
+    request_context = event.get('requestContext') or {}
+    identity = request_context.get('identity') or {}
+    source_ip = identity.get('sourceIp')
+    if source_ip:
+        return f'ip:{source_ip}'
+
+    return 'anonymous'
+
+
+def _is_api_key_valid(headers, body):
+    if not BACKEND_API_KEY:
+        return True
+
+    header_key = headers.get('x-api-key')
+    body_key = body.get('apiKey') if isinstance(body, dict) else None
+    return header_key == BACKEND_API_KEY or body_key == BACKEND_API_KEY
+
+
+def _apply_rate_limit(action, source_key):
+    allowed, retry_after = _GLOBAL_RATE_LIMITER.allow(source_key)
+    if not allowed:
+        return error_response(
+            'Too many requests. Please retry later.',
+            429,
+            extra={'retryAfter': retry_after}
+        )
+
+    limiter = _ACTION_LIMITERS.get(action)
+    if limiter:
+        allowed, retry_after = limiter.allow(f'{action}:{source_key}')
+        if not allowed:
+            return error_response(
+                f'Rate limit exceeded for action: {action}',
+                429,
+                extra={'retryAfter': retry_after}
+            )
+
+    return None
 
 
 def lambda_handler(event, context):
-    """
-    메인 Lambda 핸들러 - 딕셔너리 디스패치 패턴
-
-    모든 API 요청을 받아 적절한 핸들러로 라우팅합니다.
-
-    Request Body:
-    {
-        "action": "chat" | "tts" | "stt" | ... (34개 액션),
-        "userId": "user-id",
-        "deviceId": "device-id",
-        ...기타 액션별 파라미터
-    }
-    """
-    # CORS preflight 처리
-    if event.get('httpMethod') == 'OPTIONS':
-        return make_response(200, '')
+    """Main Lambda handler for all backend actions."""
+    headers = _normalize_headers(event)
+    request_id = _resolve_request_id(event, context)
+    set_runtime_context(headers=get_cors_headers(headers.get('origin')), request_id=request_id)
 
     try:
-        # 요청 본문 파싱
-        body = json.loads(event.get('body', '{}'))
+        if event.get('httpMethod') == 'OPTIONS':
+            return make_response(200, '')
+
+        try:
+            raw_body = _extract_raw_body(event)
+        except ValueError as exc:
+            return error_response(str(exc), 400)
+
+        if _body_size_bytes(raw_body) > MAX_REQUEST_BODY_BYTES:
+            return error_response(
+                f'Request body too large (max {MAX_REQUEST_BODY_BYTES} bytes)',
+                413
+            )
+
+        body = json.loads(raw_body or '{}')
+
+        if not _is_api_key_valid(headers, body):
+            return error_response('Unauthorized', 401)
+
         action = body.get('action', 'chat')
-
-        # 핸들러 조회 및 실행
         handler = ACTION_HANDLERS.get(action)
-        if handler:
-            return handler(body)
+        if handler is None:
+            return error_response(f'Invalid action: {action}')
 
-        # 알 수 없는 액션
-        return error_response(f'Invalid action: {action}')
+        validation_error = validate_action_payload(action, body)
+        if validation_error:
+            return validation_error
 
-    except json.JSONDecodeError as e:
-        print(f"JSON parse error: {str(e)}")
+        source_key = _source_key(event, body)
+        rate_limit_error = _apply_rate_limit(action, source_key)
+        if rate_limit_error:
+            return rate_limit_error
+
+        if ENFORCE_DAILY_USAGE_LIMITS:
+            usage_error = enforce_usage_quota(action, body)
+            if usage_error:
+                return usage_error
+
+        return handler(body)
+
+    except json.JSONDecodeError as exc:
+        print(f'[{request_id}] JSON parse error: {exc}')
         return error_response('Invalid JSON in request body', 400)
 
-    except Exception as e:
-        print(f"Lambda handler error: {str(e)}")
-        return error_response(str(e), 500)
+    except Exception as exc:
+        print(f'[{request_id}] Lambda handler error: {exc}')
+        return error_response('Internal server error', 500)
+
+    finally:
+        clear_runtime_context()
 
 
-# Lambda 직접 실행 테스트용
 if __name__ == '__main__':
-    # 테스트 이벤트
     test_event = {
         'httpMethod': 'POST',
         'body': json.dumps({
@@ -84,5 +216,4 @@ if __name__ == '__main__':
         })
     }
 
-    result = lambda_handler(test_event, None)
-    print(json.dumps(result, indent=2, ensure_ascii=False))
+    print(json.dumps(lambda_handler(test_event, None), indent=2, ensure_ascii=False))

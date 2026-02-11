@@ -1,55 +1,77 @@
-"""
-AWS 클라이언트 관리 (지연 로딩)
-AWS client management with lazy loading
+﻿"""
+AWS client management with lazy loading and sane timeouts.
 """
 
 import boto3
-from config import AWS_REGION, DYNAMODB_TABLE
+from botocore.config import Config
 
-# 클라이언트 캐시
+from config import (
+    AWS_REGION,
+    DYNAMODB_TABLE,
+    ELEVENLABS_API_KEY_SECRET_ID,
+    ANTHROPIC_API_KEY_SECRET_ID
+)
+
+
 _clients = {}
-
-# ElevenLabs API 키 캐시
 _elevenlabs_api_key = None
+
+_DEFAULT_CLIENT_CONFIG = Config(
+    region_name=AWS_REGION,
+    retries={'max_attempts': 3, 'mode': 'standard'},
+    connect_timeout=3,
+    read_timeout=15,
+    max_pool_connections=32,
+    tcp_keepalive=True
+)
+
+_BEDROCK_CLIENT_CONFIG = Config(
+    region_name=AWS_REGION,
+    retries={'max_attempts': 3, 'mode': 'standard'},
+    connect_timeout=3,
+    read_timeout=30,
+    max_pool_connections=32,
+    tcp_keepalive=True
+)
+
+
+def _client(service_name, config=None):
+    if service_name not in _clients:
+        _clients[service_name] = boto3.client(
+            service_name,
+            region_name=AWS_REGION,
+            config=config or _DEFAULT_CLIENT_CONFIG
+        )
+    return _clients[service_name]
 
 
 def get_bedrock():
-    """Bedrock 클라이언트 반환"""
-    if 'bedrock' not in _clients:
-        _clients['bedrock'] = boto3.client('bedrock-runtime', region_name=AWS_REGION)
-    return _clients['bedrock']
+    """Return Bedrock runtime client."""
+    return _client('bedrock-runtime', config=_BEDROCK_CLIENT_CONFIG)
 
 
 def get_polly():
-    """Polly 클라이언트 반환"""
-    if 'polly' not in _clients:
-        _clients['polly'] = boto3.client('polly', region_name=AWS_REGION)
-    return _clients['polly']
+    """Return Polly client."""
+    return _client('polly')
 
 
 def get_transcribe():
-    """Transcribe 클라이언트 반환"""
-    if 'transcribe' not in _clients:
-        _clients['transcribe'] = boto3.client('transcribe', region_name=AWS_REGION)
-    return _clients['transcribe']
+    """Return Transcribe client."""
+    return _client('transcribe')
 
 
 def get_translate():
-    """Translate 클라이언트 반환"""
-    if 'translate' not in _clients:
-        _clients['translate'] = boto3.client('translate', region_name=AWS_REGION)
-    return _clients['translate']
+    """Return Translate client."""
+    return _client('translate')
 
 
 def get_s3():
-    """S3 클라이언트 반환"""
-    if 's3' not in _clients:
-        _clients['s3'] = boto3.client('s3', region_name=AWS_REGION)
-    return _clients['s3']
+    """Return S3 client."""
+    return _client('s3')
 
 
 def get_dynamodb_table():
-    """DynamoDB 테이블 객체 반환"""
+    """Return DynamoDB table resource object."""
     if 'table' not in _clients:
         dynamodb = boto3.resource('dynamodb', region_name=AWS_REGION)
         _clients['table'] = dynamodb.Table(DYNAMODB_TABLE)
@@ -57,41 +79,49 @@ def get_dynamodb_table():
 
 
 def get_secretsmanager():
-    """Secrets Manager 클라이언트 반환"""
-    if 'secretsmanager' not in _clients:
-        _clients['secretsmanager'] = boto3.client('secretsmanager', region_name=AWS_REGION)
-    return _clients['secretsmanager']
+    """Return Secrets Manager client."""
+    return _client('secretsmanager')
+
+
+def _extract_secret_value(response):
+    if 'SecretString' in response:
+        return response['SecretString']
+    if 'SecretBinary' in response:
+        return response['SecretBinary'].decode('utf-8')
+    return ''
 
 
 def get_elevenlabs_api_key():
-    """ElevenLabs API 키를 Secrets Manager에서 가져오기 (캐싱)"""
+    """Load ElevenLabs API key from Secrets Manager and cache it."""
     global _elevenlabs_api_key
     if _elevenlabs_api_key:
         return _elevenlabs_api_key
+
     try:
         sm = get_secretsmanager()
-        response = sm.get_secret_value(SecretId='ElevenLabs/ApiKey')
-        _elevenlabs_api_key = response['SecretString']
-        return _elevenlabs_api_key
-    except Exception as e:
-        print(f"Failed to get ElevenLabs API key: {e}")
+        response = sm.get_secret_value(SecretId=ELEVENLABS_API_KEY_SECRET_ID)
+        _elevenlabs_api_key = _extract_secret_value(response).strip()
+        return _elevenlabs_api_key or None
+    except Exception as exc:
+        print(f'Failed to load ElevenLabs API key: {exc}')
         return None
 
 
 def get_anthropic_client():
-    """Anthropic 클라이언트 반환 (Claude Direct API)"""
+    """Return Anthropic client when API key exists; otherwise None."""
     if 'anthropic' in _clients:
         return _clients['anthropic']
 
     try:
-        # Secrets Manager에서 API 키 가져오기
         sm = get_secretsmanager()
-        response = sm.get_secret_value(SecretId='Anthropic/ApiKey')
-        api_key = response['SecretString']
+        response = sm.get_secret_value(SecretId=ANTHROPIC_API_KEY_SECRET_ID)
+        api_key = _extract_secret_value(response).strip()
+        if not api_key:
+            return None
 
         import anthropic
         _clients['anthropic'] = anthropic.Anthropic(api_key=api_key)
         return _clients['anthropic']
-    except Exception as e:
-        print(f"[Anthropic] Failed to initialize client: {e}")
+    except Exception as exc:
+        print(f'[Anthropic] Client init failed: {exc}')
         return None
