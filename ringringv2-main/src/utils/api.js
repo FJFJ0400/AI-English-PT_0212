@@ -1,14 +1,14 @@
-/**
+﻿/**
  * @file utils/api.js
- * @description AWS Lambda API 통신 및 음성 처리 유틸리티
+ * @description AWS Lambda API ?듭떊 諛??뚯꽦 泥섎━ ?좏떥由ы떚
  *
- * 이 모듈은 다음 기능을 제공합니다:
- * - AI 채팅 (Claude via Bedrock)
- * - 텍스트 음성 변환 (TTS via Polly)
- * - 음성 텍스트 변환 (STT)
- * - 대화 분석
+ * ??紐⑤뱢? ?ㅼ쓬 湲곕뒫???쒓났?⑸땲??
+ * - AI 梨꾪똿 (Claude via Bedrock)
+ * - ?띿뒪???뚯꽦 蹂??(TTS via Polly)
+ * - ?뚯꽦 ?띿뒪??蹂??(STT)
+ * - ???遺꾩꽍
  *
- * 모든 API는 단일 Lambda 엔드포인트를 통해 action 파라미터로 구분됩니다.
+ * 紐⑤뱺 API???⑥씪 Lambda ?붾뱶?ъ씤?몃? ?듯빐 action ?뚮씪誘명꽣濡?援щ텇?⑸땲??
  */
 
 import { API_URL, FCM_API_URL, SPEEDS } from '../constants'
@@ -16,31 +16,29 @@ import { getTutorSettings } from './helpers'
 import { cognitoService } from '../auth'
 
 // ============================================
-// API 액션 타입 정의
+// API ?≪뀡 ????뺤쓽
 // ============================================
 
 /**
- * API 액션 타입 상수
+ * API ?≪뀡 ????곸닔
  * @constant {Object}
  */
 const API_ACTIONS = {
-  CHAT: 'chat',           // AI 대화
-  TTS: 'tts',             // 텍스트 → 음성
-  STT: 'stt',             // 음성 → 텍스트
-  TRANSLATE: 'translate', // 번역
-  ANALYZE: 'analyze',     // 대화 분석
+  CHAT: 'chat',           // AI ???  TTS: 'tts',             // ?띿뒪?????뚯꽦
+  STT: 'stt',             // ?뚯꽦 ???띿뒪??  TRANSLATE: 'translate', // 踰덉뿭
+  ANALYZE: 'analyze',     // ???遺꾩꽍
 }
 
 // ============================================
-// 내부 헬퍼 함수
+// ?대? ?ы띁 ?⑥닔
 // ============================================
 
 /**
- * 인증 헤더를 가져오는 함수
- * Cognito 토큰이 있으면 Authorization 헤더에 포함
+ * ?몄쬆 ?ㅻ뜑瑜?媛?몄삤???⑥닔
+ * Cognito ?좏겙???덉쑝硫?Authorization ?ㅻ뜑???ы븿
  *
  * @private
- * @returns {Promise<Object>} 인증 헤더 객체
+ * @returns {Promise<Object>} ?몄쬆 ?ㅻ뜑 媛앹껜
  */
 async function getAuthHeaders() {
   try {
@@ -59,8 +57,8 @@ async function getAuthHeaders() {
 }
 
 /**
- * 현재 사용자 ID를 가져오는 함수
- * Cognito userId 필수 (로그인 필수 앱)
+ * ?꾩옱 ?ъ슜??ID瑜?媛?몄삤???⑥닔
+ * Cognito userId ?꾩닔 (濡쒓렇???꾩닔 ??
  *
  * @returns {string|null} Cognito userId
  */
@@ -69,22 +67,20 @@ export function getUserId() {
 }
 
 /**
- * API 요청을 수행하는 공통 함수
- * 모든 API 호출에서 사용되는 중복 로직을 통합
- * 인증된 사용자의 경우 자동으로 Authorization 헤더 추가
+ * API ?붿껌???섑뻾?섎뒗 怨듯넻 ?⑥닔
+ * 紐⑤뱺 API ?몄텧?먯꽌 ?ъ슜?섎뒗 以묐났 濡쒖쭅???듯빀
+ * ?몄쬆???ъ슜?먯쓽 寃쎌슦 ?먮룞?쇰줈 Authorization ?ㅻ뜑 異붽?
  *
  * @private
- * @param {Object} body - 요청 본문
- * @param {string} actionName - 로깅용 액션 이름
- * @returns {Promise<Object>} API 응답 데이터
- * @throws {Error} API 요청 실패 시
- */
+ * @param {Object} body - ?붿껌 蹂몃Ц
+ * @param {string} actionName - 濡쒓퉭???≪뀡 ?대쫫
+ * @returns {Promise<Object>} API ?묐떟 ?곗씠?? * @throws {Error} API ?붿껌 ?ㅽ뙣 ?? */
 async function apiRequest(body, actionName) {
   try {
     const authHeaders = await getAuthHeaders()
     const userId = getUserId()
 
-    // userId를 body에 추가 (로그인 필수)
+    // userId瑜?body??異붽? (濡쒓렇???꾩닔)
     const requestBody = {
       ...body,
       userId,
@@ -99,11 +95,11 @@ async function apiRequest(body, actionName) {
       body: JSON.stringify(requestBody),
     })
 
-    // 인증 만료 시 처리
+    // ?몄쬆 留뚮즺 ??泥섎━
     if (response.status === 401) {
       console.warn('[API] Authentication expired')
       cognitoService.clearTokens()
-      // 로그인 페이지로 리다이렉트는 컴포넌트에서 처리
+      // 濡쒓렇???섏씠吏濡?由щ떎?대젆?몃뒗 而댄룷?뚰듃?먯꽌 泥섎━
     }
 
     if (!response.ok) {
@@ -118,17 +114,15 @@ async function apiRequest(body, actionName) {
 }
 
 /**
- * Blob을 Base64 문자열로 변환
- *
+ * Blob??Base64 臾몄옄?대줈 蹂?? *
  * @private
- * @param {Blob} blob - 변환할 Blob 객체
- * @returns {Promise<string>} Base64 인코딩된 문자열
- */
+ * @param {Blob} blob - 蹂?섑븷 Blob 媛앹껜
+ * @returns {Promise<string>} Base64 ?몄퐫?⑸맂 臾몄옄?? */
 function blobToBase64(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onloadend = () => {
-      // data:audio/webm;base64,XXXX 형식에서 base64 부분만 추출
+      // data:audio/webm;base64,XXXX ?뺤떇?먯꽌 base64 遺遺꾨쭔 異붿텧
       const base64 = reader.result.split(',')[1]
       resolve(base64)
     }
@@ -138,19 +132,19 @@ function blobToBase64(blob) {
 }
 
 // ============================================
-// AI 채팅 API
+// AI 梨꾪똿 API
 // ============================================
 
 /**
- * AI 튜터에게 메시지를 보내고 응답 받기
- * AWS Bedrock의 Claude 모델을 사용
+ * AI ?쒗꽣?먭쾶 硫붿떆吏瑜?蹂대궡怨??묐떟 諛쏄린
+ * AWS Bedrock??Claude 紐⑤뜽???ъ슜
  *
- * @param {Array} messages - 대화 히스토리
- * @param {Object} messages[].role - 메시지 역할 ('user' | 'assistant')
- * @param {string} messages[].content - 메시지 내용
- * @param {Object} [settings] - 튜터 설정 (없으면 로컬스토리지에서 로드)
- * @returns {Promise<Object>} AI 응답
- * @returns {string} return.message - AI의 응답 메시지
+ * @param {Array} messages - ????덉뒪?좊━
+ * @param {Object} messages[].role - 硫붿떆吏 ??븷 ('user' | 'assistant')
+ * @param {string} messages[].content - 硫붿떆吏 ?댁슜
+ * @param {Object} [settings] - ?쒗꽣 ?ㅼ젙 (?놁쑝硫?濡쒖뺄?ㅽ넗由ъ??먯꽌 濡쒕뱶)
+ * @returns {Promise<Object>} AI ?묐떟
+ * @returns {string} return.message - AI???묐떟 硫붿떆吏
  *
  * @example
  * const response = await sendMessage([
@@ -172,23 +166,21 @@ export async function sendMessage(messages, settings = null) {
 }
 
 // ============================================
-// 대화 분석 API
+// ???遺꾩꽍 API
 // ============================================
 
 /**
- * 대화 내용을 AI로 분석
- * CAFP 점수, 필러워드, 문법 오류 등을 분석
+ * ????댁슜??AI濡?遺꾩꽍
+ * CAFP ?먯닔, ?꾨윭?뚮뱶, 臾몃쾿 ?ㅻ쪟 ?깆쓣 遺꾩꽍
  *
- * @param {Array} messages - 분석할 대화 메시지 배열
- * @param {Object} [settings] - 튜터 설정 (correctionFocus 등 포함)
- * @returns {Promise<Object>} 분석 결과
- * @returns {Object} return.analysis - 분석 데이터
- * @returns {Object} return.analysis.cafp_scores - CAFP 점수
- * @returns {Object} return.analysis.fillers - 필러워드 분석
- * @returns {Array} return.analysis.grammar_corrections - 문법 교정 목록
- * @returns {Object} return.analysis.vocabulary - 어휘 분석
- * @returns {string} return.analysis.overall_feedback - 종합 피드백
- *
+ * @param {Array} messages - 遺꾩꽍?????硫붿떆吏 諛곗뿴
+ * @param {Object} [settings] - ?쒗꽣 ?ㅼ젙 (correctionFocus ???ы븿)
+ * @returns {Promise<Object>} 遺꾩꽍 寃곌낵
+ * @returns {Object} return.analysis - 遺꾩꽍 ?곗씠?? * @returns {Object} return.analysis.cafp_scores - CAFP ?먯닔
+ * @returns {Object} return.analysis.fillers - ?꾨윭?뚮뱶 遺꾩꽍
+ * @returns {Array} return.analysis.grammar_corrections - 臾몃쾿 援먯젙 紐⑸줉
+ * @returns {Object} return.analysis.vocabulary - ?댄쐶 遺꾩꽍
+ * @returns {string} return.analysis.overall_feedback - 醫낇빀 ?쇰뱶諛? *
  * @example
  * const result = await analyzeConversation(messages, settings)
  * console.log(result.analysis.cafp_scores.fluency) // 75
@@ -207,19 +199,19 @@ export async function analyzeConversation(messages, settings = null) {
 }
 
 // ============================================
-// 다음 대답 힌트 API
+// ?ㅼ쓬 ????뚰듃 API
 // ============================================
 
 /**
- * 대화 맥락에 맞는 다음 대답 힌트 생성
- * AI 응답 후 사용자가 말할 수 있는 예시 문장 제공
+ * ???留λ씫??留욌뒗 ?ㅼ쓬 ????뚰듃 ?앹꽦
+ * AI ?묐떟 ???ъ슜?먭? 留먰븷 ???덈뒗 ?덉떆 臾몄옣 ?쒓났
  *
- * @param {Array} messages - 대화 히스토리
- * @param {string} aiMessage - 최근 AI 응답
- * @param {Object} [settings=null] - 튜터 설정 (난이도 등)
- * @returns {Promise<Object>} 힌트 결과
- * @returns {Array<string>} return.hints - 응답 힌트 배열 (3개)
- * @returns {boolean} return.success - 성공 여부
+ * @param {Array} messages - ????덉뒪?좊━
+ * @param {string} aiMessage - 理쒓렐 AI ?묐떟
+ * @param {Object} [settings=null] - ?쒗꽣 ?ㅼ젙 (?쒖씠????
+ * @returns {Promise<Object>} ?뚰듃 寃곌낵
+ * @returns {Array<string>} return.hints - ?묐떟 ?뚰듃 諛곗뿴 (3媛?
+ * @returns {boolean} return.success - ?깃났 ?щ?
  *
  * @example
  * const result = await getAnswerHints(messages, "How was your weekend?", settings)
@@ -231,7 +223,7 @@ export async function getAnswerHints(messages, aiMessage, settings = null) {
   return apiRequest(
     {
       action: 'generate_hints',
-      messages: messages.slice(-4),  // 최근 4개 메시지만 전송
+      messages: messages.slice(-4),  // 理쒓렐 4媛?硫붿떆吏留??꾩넚
       aiMessage,
       settings: currentSettings,
     },
@@ -240,23 +232,21 @@ export async function getAnswerHints(messages, aiMessage, settings = null) {
 }
 
 // ============================================
-// 번역 API
+// 踰덉뿭 API
 // ============================================
 
 /**
- * 텍스트 번역 (AWS Translate)
- * 기본적으로 영어 → 한국어 번역
+ * ?띿뒪??踰덉뿭 (AWS Translate)
+ * 湲곕낯?곸쑝濡??곸뼱 ???쒓뎅??踰덉뿭
  *
- * @param {string} text - 번역할 텍스트
- * @param {string} [sourceLang='en'] - 원본 언어 코드
- * @param {string} [targetLang='ko'] - 대상 언어 코드
- * @returns {Promise<Object>} 번역 결과
- * @returns {string} return.translation - 번역된 텍스트
- * @returns {boolean} return.success - 성공 여부
+ * @param {string} text - 踰덉뿭???띿뒪?? * @param {string} [sourceLang='en'] - ?먮낯 ?몄뼱 肄붾뱶
+ * @param {string} [targetLang='ko'] - ????몄뼱 肄붾뱶
+ * @returns {Promise<Object>} 踰덉뿭 寃곌낵
+ * @returns {string} return.translation - 踰덉뿭???띿뒪?? * @returns {boolean} return.success - ?깃났 ?щ?
  *
  * @example
  * const result = await translateText("Hello, how are you?")
- * console.log(result.translation) // "안녕하세요, 어떻게 지내세요?"
+ * console.log(result.translation) // "?덈뀞?섏꽭?? ?대뼸寃?吏?댁꽭??"
  */
 export async function translateText(text, sourceLang = 'en', targetLang = 'ko') {
   return apiRequest(
@@ -271,17 +261,15 @@ export async function translateText(text, sourceLang = 'en', targetLang = 'ko') 
 }
 
 // ============================================
-// 음성 합성 (TTS) API
+// ?뚯꽦 ?⑹꽦 (TTS) API
 // ============================================
 
 /**
- * 텍스트를 음성으로 변환 (AWS Polly)
+ * ?띿뒪?몃? ?뚯꽦?쇰줈 蹂??(AWS Polly)
  *
- * @param {string} text - 변환할 텍스트
- * @param {Object} [settings] - 튜터 설정 (음성, 속도 등)
- * @returns {Promise<Object>} TTS 응답
- * @returns {string} return.audio - Base64 인코딩된 오디오 데이터
- *
+ * @param {string} text - 蹂?섑븷 ?띿뒪?? * @param {Object} [settings] - ?쒗꽣 ?ㅼ젙 (?뚯꽦, ?띾룄 ??
+ * @returns {Promise<Object>} TTS ?묐떟
+ * @returns {string} return.audio - Base64 ?몄퐫?⑸맂 ?ㅻ뵒???곗씠?? *
  * @example
  * const response = await textToSpeech("Hello, how are you?")
  * await playAudioBase64(response.audio)
@@ -300,36 +288,34 @@ export async function textToSpeech(text, settings = null) {
 }
 
 /**
- * Base64 인코딩된 오디오를 재생
+ * Base64 ?몄퐫?⑸맂 ?ㅻ뵒?ㅻ? ?ъ깮
  *
- * @param {string} base64Audio - Base64 인코딩된 오디오 데이터
- * @param {Object} [audioRef] - React ref 객체 (재생 중 오디오 참조 저장용)
- * @returns {Promise<void>} 재생 완료 시 resolve
+ * @param {string} base64Audio - Base64 ?몄퐫?⑸맂 ?ㅻ뵒???곗씠?? * @param {Object} [audioRef] - React ref 媛앹껜 (?ъ깮 以??ㅻ뵒??李몄“ ??μ슜)
+ * @returns {Promise<void>} ?ъ깮 ?꾨즺 ??resolve
  *
  * @example
- * // 기본 사용
+ * // 湲곕낯 ?ъ슜
  * await playAudioBase64(audioData)
  *
- * // ref와 함께 사용 (재생 중 정지 가능하도록)
+ * // ref? ?④퍡 ?ъ슜 (?ъ깮 以??뺤? 媛?ν븯?꾨줉)
  * const audioRef = useRef(null)
  * await playAudioBase64(audioData, audioRef)
- * // 정지: audioRef.current?.pause()
+ * // ?뺤?: audioRef.current?.pause()
  */
-// 전역 오디오 추적 (페이지 이탈 시 정지용)
+// ?꾩뿭 ?ㅻ뵒??異붿쟻 (?섏씠吏 ?댄깉 ???뺤???
 let globalAudioElement = null
-let audioAborted = false // 오디오 재생 차단 플래그
-
+let audioAborted = false // ?ㅻ뵒???ъ깮 李⑤떒 ?뚮옒洹?
 /**
- * 모든 오디오 강제 정지
- * 페이지 이탈 시 호출하여 재생 중인 모든 오디오를 중지
+ * 紐⑤뱺 ?ㅻ뵒??媛뺤젣 ?뺤?
+ * ?섏씠吏 ?댄깉 ???몄텧?섏뿬 ?ъ깮 以묒씤 紐⑤뱺 ?ㅻ뵒?ㅻ? 以묒?
  */
 export function stopAllAudio() {
   console.log('[Audio] stopAllAudio called')
 
-  // 새 오디오 재생 차단
+  // ???ㅻ뵒???ъ깮 李⑤떒
   audioAborted = true
 
-  // 전역 오디오 정지
+  // ?꾩뿭 ?ㅻ뵒???뺤?
   if (globalAudioElement) {
     try {
       globalAudioElement.pause()
@@ -342,13 +328,13 @@ export function stopAllAudio() {
     }
   }
 
-  // 브라우저 TTS 정지
+  // 釉뚮씪?곗? TTS ?뺤?
   if ('speechSynthesis' in window) {
     speechSynthesis.cancel()
     console.log('[Audio] Speech synthesis cancelled')
   }
 
-  // 모든 audio 태그 정지 (안전장치)
+  // 紐⑤뱺 audio ?쒓렇 ?뺤? (?덉쟾?μ튂)
   try {
     document.querySelectorAll('audio').forEach(audio => {
       audio.pause()
@@ -361,7 +347,7 @@ export function stopAllAudio() {
 }
 
 /**
- * 오디오 재생 차단 해제 (새 통화 시작 시 호출)
+ * ?ㅻ뵒???ъ깮 李⑤떒 ?댁젣 (???듯솕 ?쒖옉 ???몄텧)
  */
 export function resetAudioAbort() {
   audioAborted = false
@@ -371,37 +357,36 @@ export function resetAudioAbort() {
 export function playAudioBase64(base64Audio, audioRef = null) {
   return new Promise((resolve, reject) => {
     try {
-      // 오디오 재생 차단 상태 체크
+      // ?ㅻ뵒???ъ깮 李⑤떒 ?곹깭 泥댄겕
       if (audioAborted) {
         console.log('[Audio] playAudioBase64 blocked - audio aborted')
-        resolve() // reject 대신 resolve로 정상 종료
+        resolve() // reject ???resolve濡??뺤긽 醫낅즺
         return
       }
 
-      // 이전 오디오가 있으면 먼저 정지
+      // ?댁쟾 ?ㅻ뵒?ㅺ? ?덉쑝硫?癒쇱? ?뺤?
       if (audioRef?.current) {
         audioRef.current.pause()
         audioRef.current.currentTime = 0
         audioRef.current = null
       }
 
-      // 전역 오디오도 정지
+      // ?꾩뿭 ?ㅻ뵒?ㅻ룄 ?뺤?
       if (globalAudioElement) {
         globalAudioElement.pause()
         globalAudioElement = null
       }
 
-      // 브라우저 TTS도 정지 (혹시 재생 중이면)
+      // 釉뚮씪?곗? TTS???뺤? (?뱀떆 ?ъ깮 以묒씠硫?
       if ('speechSynthesis' in window) {
         speechSynthesis.cancel()
       }
 
       const audio = new Audio(`data:audio/mpeg;base64,${base64Audio}`)
 
-      // 전역 추적에 저장
-      globalAudioElement = audio
+      // ?꾩뿭 異붿쟻?????      globalAudioElement = audio
 
-      // audioRef가 제공되면 참조 저장 (정지 가능하도록)
+      // audioRef媛 ?쒓났?섎㈃ 李몄“ ???(?뺤? 媛?ν븯?꾨줉)
       if (audioRef) {
         audioRef.current = audio
       }
@@ -426,13 +411,12 @@ export function playAudioBase64(base64Audio, audioRef = null) {
 }
 
 /**
- * 브라우저 내장 TTS를 사용한 폴백 음성 재생
- * AWS Polly 실패 시 사용
+ * 釉뚮씪?곗? ?댁옣 TTS瑜??ъ슜???대갚 ?뚯꽦 ?ъ깮
+ * AWS Polly ?ㅽ뙣 ???ъ슜
  *
- * @param {string} text - 읽을 텍스트
- * @param {Object} [settings] - 설정 객체
- * @param {string} [settings.speed] - 속도 ('slow' | 'normal' | 'fast')
- * @returns {Promise<void>} 재생 완료 시 resolve
+ * @param {string} text - ?쎌쓣 ?띿뒪?? * @param {Object} [settings] - ?ㅼ젙 媛앹껜
+ * @param {string} [settings.speed] - ?띾룄 ('slow' | 'normal' | 'fast')
+ * @returns {Promise<void>} ?ъ깮 ?꾨즺 ??resolve
  *
  * @example
  * await speakWithBrowserTTS("Hello!", { speed: 'slow' })
@@ -441,21 +425,21 @@ export function speakWithBrowserTTS(text, settings = null) {
   return new Promise((resolve, reject) => {
     if (!('speechSynthesis' in window)) {
       console.warn('[TTS] Browser speech synthesis not supported')
-      resolve() // 지원하지 않으면 조용히 완료
+      resolve() // 吏?먰븯吏 ?딆쑝硫?議곗슜???꾨즺
       return
     }
 
     const utterance = new SpeechSynthesisUtterance(text)
     utterance.lang = 'en-US'
 
-    // 속도 설정 적용
+    // ?띾룄 ?ㅼ젙 ?곸슜
     const speedConfig = SPEEDS.find(s => s.id === settings?.speed)
     utterance.rate = speedConfig?.rate || 1.0
 
     utterance.onend = () => resolve()
     utterance.onerror = (err) => {
       console.error('[TTS] Browser TTS error:', err)
-      resolve() // 에러가 나도 진행
+      resolve() // ?먮윭媛 ?섎룄 吏꾪뻾
     }
 
     speechSynthesis.speak(utterance)
@@ -463,12 +447,11 @@ export function speakWithBrowserTTS(text, settings = null) {
 }
 
 /**
- * TTS 재생 (Polly 우선, 실패 시 브라우저 TTS 폴백)
+ * TTS ?ъ깮 (Polly ?곗꽑, ?ㅽ뙣 ??釉뚮씪?곗? TTS ?대갚)
  *
- * @param {string} text - 읽을 텍스트
- * @param {Object} [settings] - 튜터 설정
- * @param {Object} [audioRef] - React ref 객체
- * @returns {Promise<void>} 재생 완료 시 resolve
+ * @param {string} text - ?쎌쓣 ?띿뒪?? * @param {Object} [settings] - ?쒗꽣 ?ㅼ젙
+ * @param {Object} [audioRef] - React ref 媛앹껜
+ * @returns {Promise<void>} ?ъ깮 ?꾨즺 ??resolve
  *
  * @example
  * await speakText("Hello!", settings, audioRef)
@@ -489,25 +472,22 @@ export async function speakText(text, settings = null, audioRef = null) {
 }
 
 // ============================================
-// 음성 인식 (STT) API
+// ?뚯꽦 ?몄떇 (STT) API
 // ============================================
 
 /**
- * 음성을 텍스트로 변환 (AWS Transcribe)
- * 현재는 Web Speech API를 주로 사용하므로 예비용
- *
- * @param {Blob} audioBlob - 오디오 데이터 Blob
- * @param {string} [language='en-US'] - 인식할 언어
- * @returns {Promise<Object>} STT 응답
- * @returns {string} return.transcript - 인식된 텍스트
- *
+ * ?뚯꽦???띿뒪?몃줈 蹂??(AWS Transcribe)
+ * ?꾩옱??Web Speech API瑜?二쇰줈 ?ъ슜?섎?濡??덈퉬?? *
+ * @param {Blob} audioBlob - ?ㅻ뵒???곗씠??Blob
+ * @param {string} [language='en-US'] - ?몄떇???몄뼱
+ * @returns {Promise<Object>} STT ?묐떟
+ * @returns {string} return.transcript - ?몄떇???띿뒪?? *
  * @example
  * const result = await speechToText(audioBlob)
  * console.log(result.transcript) // "Hello, how are you?"
  */
 export async function speechToText(audioBlob, language = 'en-US') {
-  // Blob을 Base64로 변환
-  const base64Audio = await blobToBase64(audioBlob)
+  // Blob??Base64濡?蹂??  const base64Audio = await blobToBase64(audioBlob)
 
   return apiRequest(
     {
@@ -520,17 +500,16 @@ export async function speechToText(audioBlob, language = 'en-US') {
 }
 
 // ============================================
-// 사용자 설정 API
+// ?ъ슜???ㅼ젙 API
 // ============================================
 
 /**
- * 사용자 맞춤설정을 서버에 저장
- *
- * @param {Object} settings - 튜터 설정 객체
- * @returns {Promise<Object>} 저장 결과
- * @returns {boolean} return.success - 성공 여부
- * @returns {Object} return.settings - 저장된 설정
- * @returns {string} return.updatedAt - 업데이트 시간
+ * ?ъ슜??留욎땄?ㅼ젙???쒕쾭????? *
+ * @param {Object} settings - ?쒗꽣 ?ㅼ젙 媛앹껜
+ * @returns {Promise<Object>} ???寃곌낵
+ * @returns {boolean} return.success - ?깃났 ?щ?
+ * @returns {Object} return.settings - ??λ맂 ?ㅼ젙
+ * @returns {string} return.updatedAt - ?낅뜲?댄듃 ?쒓컙
  *
  * @example
  * const result = await saveSettingsToServer({
@@ -552,12 +531,12 @@ export async function saveSettingsToServer(settings) {
 }
 
 /**
- * 서버에서 사용자 맞춤설정 조회
+ * ?쒕쾭?먯꽌 ?ъ슜??留욎땄?ㅼ젙 議고쉶
  *
- * @returns {Promise<Object>} 설정 조회 결과
- * @returns {boolean} return.success - 성공 여부
- * @returns {Object} return.settings - 설정 객체 (없으면 null)
- * @returns {string} [return.updatedAt] - 마지막 업데이트 시간
+ * @returns {Promise<Object>} ?ㅼ젙 議고쉶 寃곌낵
+ * @returns {boolean} return.success - ?깃났 ?щ?
+ * @returns {Object} return.settings - ?ㅼ젙 媛앹껜 (?놁쑝硫?null)
+ * @returns {string} [return.updatedAt] - 留덉?留??낅뜲?댄듃 ?쒓컙
  *
  * @example
  * const { success, settings } = await getSettingsFromServer()
@@ -575,16 +554,16 @@ export async function getSettingsFromServer() {
 }
 
 // ============================================
-// 세션 관리 API (DynamoDB 저장)
+// ?몄뀡 愿由?API (DynamoDB ???
 // ============================================
 
 /**
- * 새 대화 세션 시작
+ * ??????몄뀡 ?쒖옉
  *
- * @param {string} sessionId - 세션 UUID
- * @param {Object} settings - 튜터 설정
- * @param {string} tutorName - 튜터 이름
- * @returns {Promise<Object>} 세션 시작 결과
+ * @param {string} sessionId - ?몄뀡 UUID
+ * @param {Object} settings - ?쒗꽣 ?ㅼ젙
+ * @param {string} tutorName - ?쒗꽣 ?대쫫
+ * @returns {Promise<Object>} ?몄뀡 ?쒖옉 寃곌낵
  *
  * @example
  * const result = await startSession(sessionId, settings, 'Gwen')
@@ -602,19 +581,17 @@ export async function startSession(sessionId, settings, tutorName) {
 }
 
 /**
- * 대화 세션 종료
+ * ????몄뀡 醫낅즺
  *
- * @param {string} sessionId - 세션 UUID
- * @param {number} duration - 통화 시간 (초)
- * @param {number} turnCount - 대화 턴 수
- * @param {number} wordCount - 사용자 발화 단어 수
- * @param {Array} [messages] - 대화 메시지 배열 (세션 요약 생성용)
- * @returns {Promise<Object>} 세션 종료 결과 (summaryGenerated 포함)
+ * @param {string} sessionId - ?몄뀡 UUID
+ * @param {number} duration - ?듯솕 ?쒓컙 (珥?
+ * @param {number} turnCount - ??????? * @param {number} wordCount - ?ъ슜??諛쒗솕 ?⑥뼱 ?? * @param {Array} [messages] - ???硫붿떆吏 諛곗뿴 (?몄뀡 ?붿빟 ?앹꽦??
+ * @returns {Promise<Object>} ?몄뀡 醫낅즺 寃곌낵 (summaryGenerated ?ы븿)
  *
  * @example
  * const result = await endSession(sessionId, 300, 10, 150, messages)
  */
-export async function endSession(sessionId, duration, turnCount, wordCount, messages = []) {
+export async function endSession(sessionId, duration, turnCount, wordCount, messages = [], options = {}) {
   return apiRequest(
     {
       action: 'end_session',
@@ -623,20 +600,42 @@ export async function endSession(sessionId, duration, turnCount, wordCount, mess
       turnCount,
       wordCount,
       messages,  // 세션 요약 생성용
+      deferSummary: options.deferSummary === true,
     },
     'EndSession'
   )
 }
 
 /**
- * 대화 메시지 저장
+ * 세션 요약을 별도 API로 생성 (통화 종료 지연 최소화)
  *
  * @param {string} sessionId - 세션 UUID
- * @param {Object} message - 메시지 객체
- * @param {string} message.role - 역할 ('user' | 'assistant')
- * @param {string} message.content - 메시지 내용
- * @param {number} [message.turnNumber] - 턴 번호
- * @returns {Promise<Object>} 메시지 저장 결과
+ * @param {Array} messages - 대화 메시지 배열
+ * @param {number} [duration=0] - 통화 시간 (초)
+ * @param {number} [turnCount=0] - 대화 턴 수
+ * @returns {Promise<Object>} 요약 생성 결과
+ */
+export async function generateSessionSummary(sessionId, messages = [], duration = 0, turnCount = 0) {
+  return apiRequest(
+    {
+      action: 'generate_session_summary',
+      sessionId,
+      messages,
+      duration,
+      turnCount,
+    },
+    'GenerateSessionSummary'
+  )
+}
+
+/**
+ * ???硫붿떆吏 ??? *
+ * @param {string} sessionId - ?몄뀡 UUID
+ * @param {Object} message - 硫붿떆吏 媛앹껜
+ * @param {string} message.role - ??븷 ('user' | 'assistant')
+ * @param {string} message.content - 硫붿떆吏 ?댁슜
+ * @param {number} [message.turnNumber] - ??踰덊샇
+ * @returns {Promise<Object>} 硫붿떆吏 ???寃곌낵
  *
  * @example
  * await saveMessage(sessionId, {
@@ -657,11 +656,10 @@ export async function saveMessage(sessionId, message) {
 }
 
 /**
- * 세션 목록 조회
+ * ?몄뀡 紐⑸줉 議고쉶
  *
- * @param {number} [limit=10] - 조회 개수
- * @param {Object} [lastKey] - 페이지네이션 키
- * @returns {Promise<Object>} 세션 목록
+ * @param {number} [limit=10] - 議고쉶 媛쒖닔
+ * @param {Object} [lastKey] - ?섏씠吏?ㅼ씠???? * @returns {Promise<Object>} ?몄뀡 紐⑸줉
  *
  * @example
  * const { sessions, hasMore } = await getSessions(10)
@@ -678,10 +676,10 @@ export async function getSessions(limit = 10, lastKey = null) {
 }
 
 /**
- * 세션 상세 조회 (메시지 포함)
+ * ?몄뀡 ?곸꽭 議고쉶 (硫붿떆吏 ?ы븿)
  *
- * @param {string} sessionId - 세션 UUID
- * @returns {Promise<Object>} 세션 상세 및 메시지
+ * @param {string} sessionId - ?몄뀡 UUID
+ * @returns {Promise<Object>} ?몄뀡 ?곸꽭 諛?硫붿떆吏
  *
  * @example
  * const { session, messages } = await getSessionDetail(sessionId)
@@ -697,10 +695,10 @@ export async function getSessionDetail(sessionId) {
 }
 
 /**
- * 세션 삭제
+ * ?몄뀡 ??젣
  *
- * @param {string} sessionId - 세션 UUID
- * @returns {Promise<Object>} 삭제 결과
+ * @param {string} sessionId - ?몄뀡 UUID
+ * @returns {Promise<Object>} ??젣 寃곌낵
  *
  * @example
  * await deleteSession(sessionId)
@@ -716,11 +714,11 @@ export async function deleteSession(sessionId) {
 }
 
 /**
- * 최근 세션 요약 조회
+ * 理쒓렐 ?몄뀡 ?붿빟 議고쉶
  *
- * @param {number} [limit=5] - 조회할 요약 개수
- * @returns {Promise<Object>} 세션 요약 목록
- * @returns {Array} return.summaries - 요약 배열
+ * @param {number} [limit=5] - 議고쉶???붿빟 媛쒖닔
+ * @returns {Promise<Object>} ?몄뀡 ?붿빟 紐⑸줉
+ * @returns {Array} return.summaries - ?붿빟 諛곗뿴
  *
  * @example
  * const { summaries } = await getSessionSummaries(5)
@@ -741,13 +739,12 @@ export async function getSessionSummaries(limit = 5) {
 // ============================================
 
 /**
- * AWS Transcribe Streaming용 Presigned WebSocket URL 요청
+ * AWS Transcribe Streaming??Presigned WebSocket URL ?붿껌
  *
- * @param {string} [language='en-US'] - 인식할 언어
- * @param {number} [sampleRate=16000] - 오디오 샘플레이트
- * @returns {Promise<Object>} Presigned URL 응답
+ * @param {string} [language='en-US'] - ?몄떇???몄뼱
+ * @param {number} [sampleRate=16000] - ?ㅻ뵒???섑뵆?덉씠?? * @returns {Promise<Object>} Presigned URL ?묐떟
  * @returns {string} return.url - WebSocket URL
- * @returns {number} return.expiresIn - URL 만료 시간 (초)
+ * @returns {number} return.expiresIn - URL 留뚮즺 ?쒓컙 (珥?
  *
  * @example
  * const { url } = await getTranscribeStreamingUrl('en-US', 16000)
@@ -765,16 +762,14 @@ export async function getTranscribeStreamingUrl(language = 'en-US', sampleRate =
 }
 
 // ============================================
-// 오디오 녹음 저장 API
+// ?ㅻ뵒???뱀쓬 ???API
 // ============================================
 
 /**
- * 사용자 녹음 오디오를 S3에 업로드
- *
- * @param {Blob} audioBlob - 녹음된 오디오 Blob
- * @param {string} sessionId - 세션 ID
- * @param {number} practiceIndex - 연습 인덱스
- * @returns {Promise<Object>} 업로드 결과
+ * ?ъ슜???뱀쓬 ?ㅻ뵒?ㅻ? S3???낅줈?? *
+ * @param {Blob} audioBlob - ?뱀쓬???ㅻ뵒??Blob
+ * @param {string} sessionId - ?몄뀡 ID
+ * @param {number} practiceIndex - ?곗뒿 ?몃뜳?? * @returns {Promise<Object>} ?낅줈??寃곌낵
  * @returns {string} return.audioUrl - S3 URL
  * @returns {string} return.audioKey - S3 key
  *
@@ -798,11 +793,10 @@ export async function uploadPracticeAudio(audioBlob, sessionId, practiceIndex) {
 }
 
 /**
- * 연습 결과 저장 (메타데이터)
+ * ?곗뒿 寃곌낵 ???(硫뷀??곗씠??
  *
- * @param {string} sessionId - 세션 ID
- * @param {Object} practiceData - 연습 데이터
- * @returns {Promise<Object>} 저장 결과
+ * @param {string} sessionId - ?몄뀡 ID
+ * @param {Object} practiceData - ?곗뒿 ?곗씠?? * @returns {Promise<Object>} ???寃곌낵
  */
 export async function savePracticeResult(sessionId, practiceData) {
   return apiRequest(
@@ -816,11 +810,11 @@ export async function savePracticeResult(sessionId, practiceData) {
 }
 
 // ============================================
-// FCM 푸시 알림 API
+// FCM ?몄떆 ?뚮┝ API
 // ============================================
 
 /**
- * FCM API 요청 공통 함수
+ * FCM API ?붿껌 怨듯넻 ?⑥닔
  * @private
  */
 async function fcmApiRequest(body, actionName) {
@@ -845,11 +839,11 @@ async function fcmApiRequest(body, actionName) {
 }
 
 // ============================================
-// 사용량 제한 API
+// ?ъ슜???쒗븳 API
 // ============================================
 
 /**
- * 사용량 제한 플랜별 설정
+ * ?ъ슜???쒗븳 ?뚮옖蹂??ㅼ젙
  * @constant {Object}
  */
 export const USAGE_LIMITS = {
@@ -857,32 +851,32 @@ export const USAGE_LIMITS = {
     dailyChatCount: 3,
     dailyTtsCount: 10,
     dailyAnalyzeCount: 1,
-    label: '무료',
+    label: 'Free',
   },
   basic: {
     dailyChatCount: 20,
     dailyTtsCount: 100,
     dailyAnalyzeCount: 5,
-    label: '베이직',
+    label: 'Basic',
   },
   premium: {
-    dailyChatCount: -1, // -1 = 무제한
+    dailyChatCount: -1, // -1 = unlimited
     dailyTtsCount: -1,
     dailyAnalyzeCount: -1,
-    label: '프리미엄',
+    label: 'Premium',
   },
 }
 
 /**
- * 사용자 사용량 조회
+ * ?ъ슜???ъ슜??議고쉶
  *
- * @returns {Promise<Object>} 사용량 정보
- * @returns {string} return.plan - 현재 플랜 ('free' | 'basic' | 'premium')
- * @returns {number} return.chatCount - 오늘 대화 횟수
- * @returns {number} return.ttsCount - 오늘 TTS 횟수
- * @returns {number} return.analyzeCount - 오늘 분석 횟수
- * @returns {Object} return.limits - 플랜별 제한
- * @returns {string} return.resetTime - 초기화 시간 (KST 자정)
+ * @returns {Promise<Object>} ?ъ슜???뺣낫
+ * @returns {string} return.plan - ?꾩옱 ?뚮옖 ('free' | 'basic' | 'premium')
+ * @returns {number} return.chatCount - ?ㅻ뒛 ????잛닔
+ * @returns {number} return.ttsCount - ?ㅻ뒛 TTS ?잛닔
+ * @returns {number} return.analyzeCount - ?ㅻ뒛 遺꾩꽍 ?잛닔
+ * @returns {Object} return.limits - ?뚮옖蹂??쒗븳
+ * @returns {string} return.resetTime - 珥덇린???쒓컙 (KST ?먯젙)
  *
  * @example
  * const usage = await getUsage()
@@ -898,11 +892,10 @@ export async function getUsage() {
 }
 
 /**
- * 사용량 증가 (API 호출 시 자동 처리되므로 직접 호출 불필요)
+ * ?ъ슜??利앷? (API ?몄텧 ???먮룞 泥섎━?섎?濡?吏곸젒 ?몄텧 遺덊븘??
  *
- * @param {string} type - 사용 타입 ('chat' | 'tts' | 'analyze')
- * @returns {Promise<Object>} 업데이트된 사용량
- */
+ * @param {string} type - ?ъ슜 ???('chat' | 'tts' | 'analyze')
+ * @returns {Promise<Object>} ?낅뜲?댄듃???ъ슜?? */
 export async function incrementUsage(type) {
   return apiRequest(
     {
@@ -914,15 +907,15 @@ export async function incrementUsage(type) {
 }
 
 /**
- * 사용량 제한 확인
- * API 호출 전에 제한 초과 여부 확인
+ * ?ъ슜???쒗븳 ?뺤씤
+ * API ?몄텧 ?꾩뿉 ?쒗븳 珥덇낵 ?щ? ?뺤씤
  *
- * @param {string} type - 확인할 타입 ('chat' | 'tts' | 'analyze')
- * @returns {Promise<Object>} 제한 확인 결과
- * @returns {boolean} return.allowed - 사용 가능 여부
- * @returns {number} return.remaining - 남은 횟수 (-1이면 무제한)
- * @returns {string} return.plan - 현재 플랜
- * @returns {string} return.resetTime - 초기화 시간
+ * @param {string} type - ?뺤씤?????('chat' | 'tts' | 'analyze')
+ * @returns {Promise<Object>} ?쒗븳 ?뺤씤 寃곌낵
+ * @returns {boolean} return.allowed - ?ъ슜 媛???щ?
+ * @returns {number} return.remaining - ?⑥? ?잛닔 (-1?대㈃ 臾댁젣??
+ * @returns {string} return.plan - ?꾩옱 ?뚮옖
+ * @returns {string} return.resetTime - 珥덇린???쒓컙
  *
  * @example
  * const { allowed, remaining } = await checkUsageLimit('chat')
@@ -941,11 +934,11 @@ export async function checkUsageLimit(type) {
 }
 
 /**
- * 사용자 플랜 업그레이드 (결제 후 호출)
+ * ?ъ슜???뚮옖 ?낃렇?덉씠??(寃곗젣 ???몄텧)
  *
- * @param {string} plan - 업그레이드할 플랜 ('basic' | 'premium')
- * @param {string} transactionId - 결제 트랜잭션 ID
- * @returns {Promise<Object>} 업그레이드 결과
+ * @param {string} plan - ?낃렇?덉씠?쒗븷 ?뚮옖 ('basic' | 'premium')
+ * @param {string} transactionId - 寃곗젣 ?몃옖??뀡 ID
+ * @returns {Promise<Object>} ?낃렇?덉씠??寃곌낵
  */
 export async function upgradePlan(plan, transactionId) {
   return apiRequest(
@@ -959,17 +952,17 @@ export async function upgradePlan(plan, transactionId) {
 }
 
 // ============================================
-// FCM 푸시 알림 API
+// FCM ?몄떆 ?뚮┝ API
 // ============================================
 
 /**
- * FCM 토큰을 서버에 등록
- * 푸시 알림을 받기 위해 필요
+ * FCM ?좏겙???쒕쾭???깅줉
+ * ?몄떆 ?뚮┝??諛쏄린 ?꾪빐 ?꾩슂
  *
- * @param {string} deviceId - 디바이스 UUID
- * @param {string} fcmToken - Firebase Cloud Messaging 토큰
- * @param {string} [platform='android'] - 플랫폼 ('android' | 'ios')
- * @returns {Promise<Object>} 등록 결과
+ * @param {string} deviceId - ?붾컮?댁뒪 UUID
+ * @param {string} fcmToken - Firebase Cloud Messaging ?좏겙
+ * @param {string} [platform='android'] - ?뚮옯??('android' | 'ios')
+ * @returns {Promise<Object>} ?깅줉 寃곌낵
  *
  * @example
  * await registerFcmToken(deviceId, fcmToken, 'android')
@@ -987,13 +980,12 @@ export async function registerFcmToken(deviceId, fcmToken, platform = 'android')
 }
 
 /**
- * 푸시 알림 전송 요청 (테스트용)
+ * ?몄떆 ?뚮┝ ?꾩넚 ?붿껌 (?뚯뒪?몄슜)
  *
- * @param {string} deviceId - 대상 디바이스 UUID
- * @param {string} title - 알림 제목
- * @param {string} body - 알림 내용
- * @param {Object} [data] - 추가 데이터
- * @returns {Promise<Object>} 전송 결과
+ * @param {string} deviceId - ????붾컮?댁뒪 UUID
+ * @param {string} title - ?뚮┝ ?쒕ぉ
+ * @param {string} body - ?뚮┝ ?댁슜
+ * @param {Object} [data] - 異붽? ?곗씠?? * @returns {Promise<Object>} ?꾩넚 寃곌낵
  */
 export async function sendPushNotification(deviceId, title, body, data = {}) {
   return fcmApiRequest(
@@ -1009,17 +1001,15 @@ export async function sendPushNotification(deviceId, title, body, data = {}) {
 }
 
 // ============================================
-// 펫 캐릭터 API
+// ??罹먮┃??API
 // ============================================
 
 /**
- * 펫 이미지를 S3에 업로드
- *
- * @param {string} imageBase64 - Base64 인코딩된 이미지 데이터
- * @returns {Promise<Object>} 업로드 결과
- * @returns {boolean} return.success - 성공 여부
- * @returns {string} return.imageUrl - S3 이미지 URL
- * @returns {string} return.uploadedAt - 업로드 시간
+ * ???대?吏瑜?S3???낅줈?? *
+ * @param {string} imageBase64 - Base64 ?몄퐫?⑸맂 ?대?吏 ?곗씠?? * @returns {Promise<Object>} ?낅줈??寃곌낵
+ * @returns {boolean} return.success - ?깃났 ?щ?
+ * @returns {string} return.imageUrl - S3 ?대?吏 URL
+ * @returns {string} return.uploadedAt - ?낅줈???쒓컙
  *
  * @example
  * const result = await uploadPetImage(base64Image)
@@ -1036,16 +1026,15 @@ export async function uploadPetImage(imageBase64) {
 }
 
 /**
- * 펫 정보를 서버에 저장
- *
- * @param {string} petName - 펫 이름
- * @param {string} imageUrl - S3 이미지 URL
- * @returns {Promise<Object>} 저장 결과
- * @returns {boolean} return.success - 성공 여부
- * @returns {Object} return.pet - 저장된 펫 정보
+ * ???뺣낫瑜??쒕쾭????? *
+ * @param {string} petName - ???대쫫
+ * @param {string} imageUrl - S3 ?대?吏 URL
+ * @returns {Promise<Object>} ???寃곌낵
+ * @returns {boolean} return.success - ?깃났 ?щ?
+ * @returns {Object} return.pet - ??λ맂 ???뺣낫
  *
  * @example
- * const result = await savePet('멍멍이', imageUrl)
+ * const result = await savePet('硫띾찉??, imageUrl)
  */
 export async function savePet(petName, imageUrl) {
   return apiRequest(
@@ -1059,14 +1048,14 @@ export async function savePet(petName, imageUrl) {
 }
 
 /**
- * 서버에서 펫 정보 조회
+ * ?쒕쾭?먯꽌 ???뺣낫 議고쉶
  *
- * @returns {Promise<Object>} 펫 정보
- * @returns {boolean} return.success - 성공 여부
- * @returns {Object|null} return.pet - 펫 정보 (없으면 null)
- * @returns {string} return.pet.name - 펫 이름
- * @returns {string} return.pet.imageUrl - 이미지 URL
- * @returns {string} return.pet.updatedAt - 마지막 업데이트 시간
+ * @returns {Promise<Object>} ???뺣낫
+ * @returns {boolean} return.success - ?깃났 ?щ?
+ * @returns {Object|null} return.pet - ???뺣낫 (?놁쑝硫?null)
+ * @returns {string} return.pet.name - ???대쫫
+ * @returns {string} return.pet.imageUrl - ?대?吏 URL
+ * @returns {string} return.pet.updatedAt - 留덉?留??낅뜲?댄듃 ?쒓컙
  *
  * @example
  * const { pet } = await getPet()
@@ -1084,11 +1073,11 @@ export async function getPet() {
 }
 
 /**
- * 펫 정보 및 이미지 삭제
+ * ???뺣낫 諛??대?吏 ??젣
  *
- * @returns {Promise<Object>} 삭제 결과
- * @returns {boolean} return.success - 성공 여부
- * @returns {boolean} return.deleted - 삭제 여부
+ * @returns {Promise<Object>} ??젣 寃곌낵
+ * @returns {boolean} return.success - ?깃났 ?щ?
+ * @returns {boolean} return.deleted - ??젣 ?щ?
  *
  * @example
  * await deletePet()
@@ -1103,14 +1092,12 @@ export async function deletePet() {
 }
 
 // ============================================
-// 커스텀 튜터 API
+// 而ㅼ뒪? ?쒗꽣 API
 // ============================================
 
 /**
- * 커스텀 튜터 정보를 서버에 저장
- *
- * @param {Object} tutorData - 튜터 데이터
- * @returns {Promise<Object>} 저장 결과
+ * 而ㅼ뒪? ?쒗꽣 ?뺣낫瑜??쒕쾭????? *
+ * @param {Object} tutorData - ?쒗꽣 ?곗씠?? * @returns {Promise<Object>} ???寃곌낵
  */
 export async function saveCustomTutor(tutorData) {
   return apiRequest(
@@ -1123,11 +1110,11 @@ export async function saveCustomTutor(tutorData) {
 }
 
 /**
- * 서버에서 커스텀 튜터 정보 조회 (presigned URL 포함)
+ * ?쒕쾭?먯꽌 而ㅼ뒪? ?쒗꽣 ?뺣낫 議고쉶 (presigned URL ?ы븿)
  *
- * @returns {Promise<Object>} 튜터 정보
- * @returns {boolean} return.success - 성공 여부
- * @returns {Object|null} return.tutor - 튜터 정보 (없으면 null)
+ * @returns {Promise<Object>} ?쒗꽣 ?뺣낫
+ * @returns {boolean} return.success - ?깃났 ?щ?
+ * @returns {Object|null} return.tutor - ?쒗꽣 ?뺣낫 (?놁쑝硫?null)
  */
 export async function getCustomTutor() {
   return apiRequest(
@@ -1139,9 +1126,9 @@ export async function getCustomTutor() {
 }
 
 /**
- * 커스텀 튜터 정보 및 이미지 삭제
+ * 而ㅼ뒪? ?쒗꽣 ?뺣낫 諛??대?吏 ??젣
  *
- * @returns {Promise<Object>} 삭제 결과
+ * @returns {Promise<Object>} ??젣 寃곌낵
  */
 export async function deleteCustomTutor() {
   return apiRequest(
@@ -1153,18 +1140,18 @@ export async function deleteCustomTutor() {
 }
 
 // ============================================
-// 음성 클로닝 API (ElevenLabs)
+// ?뚯꽦 ?대줈??API (ElevenLabs)
 // ============================================
 
 /**
- * 음성 클로닝 - 사용자 음성으로 AI 튜터 음성 생성
+ * ?뚯꽦 ?대줈??- ?ъ슜???뚯꽦?쇰줈 AI ?쒗꽣 ?뚯꽦 ?앹꽦
  *
- * @param {string} audioBase64 - Base64 인코딩된 오디오 데이터 (webm/mp3)
- * @param {string} voiceName - 음성 이름 (튜터 이름)
- * @returns {Promise<Object>} 클로닝 결과
- * @returns {boolean} return.success - 성공 여부
- * @returns {string} return.voiceId - 생성된 ElevenLabs Voice ID
- * @returns {string} return.voiceName - 음성 이름
+ * @param {string} audioBase64 - Base64 ?몄퐫?⑸맂 ?ㅻ뵒???곗씠??(webm/mp3)
+ * @param {string} voiceName - ?뚯꽦 ?대쫫 (?쒗꽣 ?대쫫)
+ * @returns {Promise<Object>} ?대줈??寃곌낵
+ * @returns {boolean} return.success - ?깃났 ?щ?
+ * @returns {string} return.voiceId - ?앹꽦??ElevenLabs Voice ID
+ * @returns {string} return.voiceName - ?뚯꽦 ?대쫫
  *
  * @example
  * const result = await cloneVoice(audioBase64, 'My Tutor')
@@ -1182,14 +1169,12 @@ export async function cloneVoice(audioBase64, voiceName) {
 }
 
 /**
- * 클로닝된 음성으로 TTS 생성 (ElevenLabs)
+ * ?대줈?앸맂 ?뚯꽦?쇰줈 TTS ?앹꽦 (ElevenLabs)
  *
- * @param {string} text - 변환할 텍스트
- * @param {string} voiceId - ElevenLabs Voice ID
- * @param {Object} [settings] - 추가 설정
- * @returns {Promise<Object>} TTS 응답
- * @returns {string} return.audio - Base64 인코딩된 오디오
- *
+ * @param {string} text - 蹂?섑븷 ?띿뒪?? * @param {string} voiceId - ElevenLabs Voice ID
+ * @param {Object} [settings] - 異붽? ?ㅼ젙
+ * @returns {Promise<Object>} TTS ?묐떟
+ * @returns {string} return.audio - Base64 ?몄퐫?⑸맂 ?ㅻ뵒?? *
  * @example
  * const response = await textToSpeechWithCustomVoice('Hello!', voiceId)
  * await playAudioBase64(response.audio)
@@ -1209,16 +1194,15 @@ export async function textToSpeechWithCustomVoice(text, voiceId, settings = null
 }
 
 // ============================================
-// 사용자 메모리 API (세션 간 기억)
+// ?ъ슜??硫붾え由?API (?몄뀡 媛?湲곗뼲)
 // ============================================
 
 /**
- * 사용자 메모리 조회
- * 이전 대화에서 기억한 사용자 정보 가져오기
- *
- * @returns {Promise<Object>} 메모리 정보
- * @returns {boolean} return.success - 성공 여부
- * @returns {Object} return.memory - 저장된 메모리 (이름, 직업, 취미 등)
+ * ?ъ슜??硫붾え由?議고쉶
+ * ?댁쟾 ??붿뿉??湲곗뼲???ъ슜???뺣낫 媛?몄삤湲? *
+ * @returns {Promise<Object>} 硫붾え由??뺣낫
+ * @returns {boolean} return.success - ?깃났 ?щ?
+ * @returns {Object} return.memory - ??λ맂 硫붾え由?(?대쫫, 吏곸뾽, 痍⑤? ??
  *
  * @example
  * const { memory } = await getUserMemory()
@@ -1234,14 +1218,12 @@ export async function getUserMemory() {
 }
 
 /**
- * 사용자 메모리 저장
- * 대화에서 알게 된 사용자 정보 저장
- *
- * @param {Object} memory - 저장할 메모리 객체
- * @param {string} [memory.name] - 사용자 이름
- * @param {string} [memory.job] - 직업
- * @param {string[]} [memory.hobbies] - 취미 목록
- * @returns {Promise<Object>} 저장 결과
+ * ?ъ슜??硫붾え由???? * ??붿뿉???뚭쾶 ???ъ슜???뺣낫 ??? *
+ * @param {Object} memory - ??ν븷 硫붾え由?媛앹껜
+ * @param {string} [memory.name] - ?ъ슜???대쫫
+ * @param {string} [memory.job] - 吏곸뾽
+ * @param {string[]} [memory.hobbies] - 痍⑤? 紐⑸줉
+ * @returns {Promise<Object>} ???寃곌낵
  *
  * @example
  * await saveUserMemory({ name: 'John', job: 'Engineer' })
@@ -1257,13 +1239,12 @@ export async function saveUserMemory(memory) {
 }
 
 /**
- * 대화에서 사용자 정보 추출
- * AI가 대화 내용을 분석하여 사용자 정보 자동 추출 및 저장
- *
- * @param {Array} messages - 대화 메시지 배열
- * @returns {Promise<Object>} 추출 결과
- * @returns {boolean} return.success - 성공 여부
- * @returns {Object} return.extracted - 추출된 정보
+ * ??붿뿉???ъ슜???뺣낫 異붿텧
+ * AI媛 ????댁슜??遺꾩꽍?섏뿬 ?ъ슜???뺣낫 ?먮룞 異붿텧 諛???? *
+ * @param {Array} messages - ???硫붿떆吏 諛곗뿴
+ * @returns {Promise<Object>} 異붿텧 寃곌낵
+ * @returns {boolean} return.success - ?깃났 ?щ?
+ * @returns {Object} return.extracted - 異붿텧???뺣낫
  *
  * @example
  * const { extracted } = await extractUserInfo(messages)
@@ -1280,23 +1261,22 @@ export async function extractUserInfo(messages) {
 }
 
 // ============================================
-// 맞춤 대화 시나리오 API
+// 留욎땄 ????쒕굹由ъ삤 API
 // ============================================
 
 /**
- * 맞춤 대화 시나리오 저장
- *
- * @param {Object} scenario - 시나리오 객체
- * @param {string} scenario.title - 시나리오 제목
- * @param {string} scenario.content - 시나리오 내용
- * @param {string} [scenario.category] - 카테고리 (business, travel, etc.)
- * @param {string} [scenarioId] - 기존 시나리오 수정 시 ID
- * @returns {Promise<Object>} 저장 결과
+ * 留욎땄 ????쒕굹由ъ삤 ??? *
+ * @param {Object} scenario - ?쒕굹由ъ삤 媛앹껜
+ * @param {string} scenario.title - ?쒕굹由ъ삤 ?쒕ぉ
+ * @param {string} scenario.content - ?쒕굹由ъ삤 ?댁슜
+ * @param {string} [scenario.category] - 移댄뀒怨좊━ (business, travel, etc.)
+ * @param {string} [scenarioId] - 湲곗〈 ?쒕굹由ъ삤 ?섏젙 ??ID
+ * @returns {Promise<Object>} ???寃곌낵
  *
  * @example
  * const result = await saveCustomScenario({
- *   title: '비즈니스 미팅',
- *   content: '해외 파트너사와 미팅...'
+ *   title: '鍮꾩쫰?덉뒪 誘명똿',
+ *   content: '?댁쇅 ?뚰듃?덉궗? 誘명똿...'
  * })
  */
 export async function saveCustomScenario(scenario, scenarioId = null) {
@@ -1311,13 +1291,12 @@ export async function saveCustomScenario(scenario, scenarioId = null) {
 }
 
 /**
- * 맞춤 대화 시나리오 목록 조회
+ * 留욎땄 ????쒕굹由ъ삤 紐⑸줉 議고쉶
  *
- * @returns {Promise<Object>} 시나리오 목록
- * @returns {boolean} return.success - 성공 여부
- * @returns {Array} return.scenarios - 시나리오 배열
- * @returns {number} return.count - 시나리오 수
- *
+ * @returns {Promise<Object>} ?쒕굹由ъ삤 紐⑸줉
+ * @returns {boolean} return.success - ?깃났 ?щ?
+ * @returns {Array} return.scenarios - ?쒕굹由ъ삤 諛곗뿴
+ * @returns {number} return.count - ?쒕굹由ъ삤 ?? *
  * @example
  * const { scenarios } = await getCustomScenarios()
  */
@@ -1331,10 +1310,10 @@ export async function getCustomScenarios() {
 }
 
 /**
- * 맞춤 대화 시나리오 삭제
+ * 留욎땄 ????쒕굹由ъ삤 ??젣
  *
- * @param {string} scenarioId - 삭제할 시나리오 ID
- * @returns {Promise<Object>} 삭제 결과
+ * @param {string} scenarioId - ??젣???쒕굹由ъ삤 ID
+ * @returns {Promise<Object>} ??젣 寃곌낵
  *
  * @example
  * await deleteCustomScenario('scenario_123')
@@ -1350,12 +1329,12 @@ export async function deleteCustomScenario(scenarioId) {
 }
 
 // ============================================
-// 전화 예약 API
+// ?꾪솕 ?덉빟 API
 // ============================================
 
 /**
- * 전화 예약
- * @param {string} scheduledAt - ISO 문자열 (예약 시간)
+ * ?꾪솕 ?덉빟
+ * @param {string} scheduledAt - ISO 臾몄옄??(?덉빟 ?쒓컙)
  * @returns {Promise<Object>} { success, scheduleId, scheduledAt }
  * @example
  * await scheduleCall('2024-12-25T14:00:00.000Z')
@@ -1371,7 +1350,7 @@ export async function scheduleCall(scheduledAt) {
 }
 
 /**
- * 예약된 전화 목록 조회
+ * ?덉빟???꾪솕 紐⑸줉 議고쉶
  * @returns {Promise<Object>} { success, schedules: [] }
  * @example
  * const result = await getScheduledCalls()
@@ -1386,9 +1365,9 @@ export async function getScheduledCalls() {
 }
 
 /**
- * 전화 예약 취소
- * @param {string} scheduleId - 예약 ID
- * @param {string} scheduledAt - ISO 문자열 (예약 시간)
+ * ?꾪솕 ?덉빟 痍⑥냼
+ * @param {string} scheduleId - ?덉빟 ID
+ * @param {string} scheduledAt - ISO 臾몄옄??(?덉빟 ?쒓컙)
  * @returns {Promise<Object>} { success, cancelled }
  * @example
  * await cancelScheduledCall('schedule_123', '2024-12-25T14:00:00.000Z')
@@ -1405,16 +1384,15 @@ export async function cancelScheduledCall(scheduleId, scheduledAt) {
 }
 
 // ============================================
-// 학습 상태 API (상태 기반 알림용)
+// ?숈뒿 ?곹깭 API (?곹깭 湲곕컲 ?뚮┝??
 // ============================================
 
 /**
- * 학습 상태 저장 (Zeigarnik Effect 기반 알림용)
- * @param {Object} learningState - 학습 상태 객체
- * @param {Array} learningState.incompleteGrammar - 미완료 문법 교정
- * @param {Array} learningState.incompleteExpressions - 미복습 표현
- * @param {Array} learningState.interruptedConversations - 중단된 대화
- * @returns {Promise<Object>} { success }
+ * ?숈뒿 ?곹깭 ???(Zeigarnik Effect 湲곕컲 ?뚮┝??
+ * @param {Object} learningState - ?숈뒿 ?곹깭 媛앹껜
+ * @param {Array} learningState.incompleteGrammar - 誘몄셿猷?臾몃쾿 援먯젙
+ * @param {Array} learningState.incompleteExpressions - 誘몃났???쒗쁽
+ * @param {Array} learningState.interruptedConversations - 以묐떒????? * @returns {Promise<Object>} { success }
  */
 export async function saveLearningState(learningState) {
   return apiRequest(
@@ -1427,7 +1405,7 @@ export async function saveLearningState(learningState) {
 }
 
 /**
- * 학습 상태 조회
+ * ?숈뒿 ?곹깭 議고쉶
  * @returns {Promise<Object>} { success, learningState }
  */
 export async function getLearningState() {

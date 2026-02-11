@@ -30,3 +30,10 @@ from .validation import (
     validate_required,
     get_user_id
 )
+
+from .cache import (
+    make_cache_key,
+    get_tts_cache,
+    get_hint_cache,
+    get_summary_cache
+)

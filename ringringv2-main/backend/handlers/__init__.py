@@ -14,6 +14,7 @@ from .tts_stt import (
 from .session import (
     handle_start_session,
     handle_end_session,
+    handle_generate_session_summary,
     handle_save_message,
     handle_get_sessions,
     handle_get_session_detail,
@@ -61,6 +62,7 @@ ACTION_HANDLERS = {
     'get_settings': handle_get_settings,
     'start_session': handle_start_session,
     'end_session': handle_end_session,
+    'generate_session_summary': handle_generate_session_summary,
     'save_message': handle_save_message,
     'get_sessions': handle_get_sessions,
     'get_session_detail': handle_get_session_detail,

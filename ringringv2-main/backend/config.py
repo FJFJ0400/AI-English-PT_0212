@@ -35,3 +35,12 @@ POLLY_VOICES = {
 
 # 기본 음성 속도
 DEFAULT_SPEECH_RATE = 'medium'
+
+# Cache settings (process-local warm Lambda optimization)
+TTS_CACHE_TTL_SECONDS = 60 * 60
+HINT_CACHE_TTL_SECONDS = 5 * 60
+SUMMARY_CACHE_TTL_SECONDS = 30 * 60
+CACHE_MAX_ITEMS = 64
+
+# Session summary generation
+SUMMARY_MIN_TURNS = 4

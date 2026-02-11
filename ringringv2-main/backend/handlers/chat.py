@@ -1,23 +1,24 @@
-"""
-AI 대화 핸들러
-AI conversation, translation, analysis, and hints handlers
+﻿"""
+AI ????몃뱾??AI conversation, translation, analysis, and hints handlers
 """
 
 import json
 import re
+import time
 from datetime import datetime, timezone, timedelta
 
 from boto3.dynamodb.conditions import Key
 
 from config import CLAUDE_MODEL
 from utils.aws_clients import get_dynamodb_table, get_bedrock, get_translate
+from utils.cache import make_cache_key, get_hint_cache
 from utils.response import success_response, error_response
 from prompts.system import SYSTEM_PROMPT, CONVERSATION_STYLE_PROMPTS
 from prompts.analysis import ANALYSIS_PROMPT
 from prompts.correction import CORRECTION_FOCUS_PROMPTS, SPEECH_STRUCTURE_PROMPTS
 
 
-# 악센트/레벨/토픽 매핑
+# ?낆꽱???덈꺼/?좏뵿 留ㅽ븨
 ACCENT_MAP = {
     'us': 'American English',
     'uk': 'British English',
@@ -46,7 +47,7 @@ TOPIC_MAP = {
     'news': 'Current events and news (latest news, economic issues, social phenomena, global trends)'
 }
 
-# 관심사 라벨 매핑
+# 愿?ъ궗 ?쇰꺼 留ㅽ븨
 INTEREST_LABELS = {
     'tech': 'IT/Development', 'marketing': 'Marketing', 'finance': 'Finance/Investment',
     'design': 'Design', 'startup': 'Startups', 'consulting': 'Consulting',
@@ -64,40 +65,26 @@ INTEREST_LABELS = {
 
 
 def handle_chat(body):
-    """AI 대화 처리 (Bedrock Claude Haiku)"""
+    """AI conversation handler (Bedrock Claude Haiku)."""
+    started_at = time.perf_counter()
     messages = body.get('messages', [])
     settings = body.get('settings', {})
     user_id = body.get('userId', '')
 
-    # 대화 스타일
     conversation_style = settings.get('conversationStyle', 'teacher')
     style_prompt = CONVERSATION_STYLE_PROMPTS.get(
         conversation_style,
         CONVERSATION_STYLE_PROMPTS['teacher']
     )
 
-    # 사용자 메모리 조회
     user_memory_prompt = _get_user_memory_prompt(user_id)
-
-    # 최근 대화 기록 요약
     session_history_prompt = _get_session_history_prompt(user_id)
-
-    # 맞춤형 대화 프로필
     conversation_profile_prompt = _get_conversation_profile_prompt(settings)
-
-    # 커스텀 시나리오
     custom_scenario_prompt = _get_custom_scenario_prompt(settings)
-
-    # 발화 구조 가이드
     speech_structure_prompt = _get_speech_structure_prompt(settings)
-
-    # 교정 집중 모드
     correction_focus_prompt = _get_correction_focus_prompt(settings)
-
-    # 구글 캘린더 컨텍스트
     calendar_prompt = _get_calendar_prompt(settings)
 
-    # 시스템 프롬프트 조립
     system = SYSTEM_PROMPT.format(
         accent=ACCENT_MAP.get(settings.get('accent', 'us'), 'American English'),
         level=LEVEL_MAP.get(settings.get('level', 'intermediate'), 'Intermediate'),
@@ -105,7 +92,6 @@ def handle_chat(body):
         conversation_style=style_prompt
     ) + user_memory_prompt + session_history_prompt + conversation_profile_prompt + custom_scenario_prompt + speech_structure_prompt + correction_focus_prompt + calendar_prompt
 
-    # 메시지 포맷팅
     claude_messages = [
         {'role': m.get('role', 'user'), 'content': m.get('content', '')}
         for m in messages
@@ -113,7 +99,6 @@ def handle_chat(body):
     if not claude_messages:
         claude_messages = [{'role': 'user', 'content': "Hello, let's start our English practice session."}]
 
-    # Claude 호출
     response = get_bedrock().invoke_model(
         modelId=CLAUDE_MODEL,
         contentType='application/json',
@@ -129,12 +114,13 @@ def handle_chat(body):
     result = json.loads(response['body'].read())
     return success_response({
         'message': result['content'][0]['text'],
-        'role': 'assistant'
+        'role': 'assistant',
+        'latencyMs': int((time.perf_counter() - started_at) * 1000)
     })
 
 
 def handle_translate(body):
-    """영어→한국어 번역 (Amazon Translate)"""
+    """?곸뼱?믫븳援?뼱 踰덉뿭 (Amazon Translate)"""
     text = body.get('text', '')
     source_lang = body.get('sourceLang', 'en')
     target_lang = body.get('targetLang', 'ko')
@@ -160,7 +146,7 @@ def handle_translate(body):
 
 
 def handle_analyze(body):
-    """대화 분석 (AI 기반 CAFP 점수, 문법, 필러 분석)"""
+    """???遺꾩꽍 (AI 湲곕컲 CAFP ?먯닔, 臾몃쾿, ?꾨윭 遺꾩꽍)"""
     messages = body.get('messages', [])
 
     if not messages:
@@ -206,8 +192,12 @@ def handle_analyze(body):
                 'fillers': {'count': len(found_fillers), 'words': found_fillers, 'percentage': round(len(found_fillers) / max(word_count, 1) * 100, 1)},
                 'grammar_corrections': [],
                 'vocabulary': {'total_words': word_count, 'unique_words': len(set(user_text.split())), 'advanced_words': [], 'suggested_words': []},
-                'overall_feedback': '대화를 잘 하셨습니다! 계속 연습하시면 더 좋아질 거예요.',
-                'improvement_tips': ['더 다양한 어휘를 사용해보세요', '문장을 조금 더 길게 만들어보세요', '필러 단어 사용을 줄여보세요']
+                'overall_feedback': 'Good effort. Keep practicing and you will improve quickly.',
+                'improvement_tips': [
+                    'Try using a wider range of vocabulary.',
+                    'Practice making slightly longer sentences.',
+                    'Reduce filler words like um and uh.'
+                ]
             },
             'success': True,
             'fallback': True
@@ -215,7 +205,8 @@ def handle_analyze(body):
 
 
 def handle_generate_hints(body):
-    """대화 맥락에 맞는 다음 대답 힌트 생성"""
+    """Generate next-answer hints with cache for repeated prompts."""
+    started_at = time.perf_counter()
     messages = body.get('messages', [])
     ai_message = body.get('aiMessage', '')
     settings = body.get('settings', {})
@@ -234,6 +225,20 @@ def handle_generate_hints(body):
         f"{'User' if m.get('speaker') == 'user' else 'AI'}: {m.get('content', '')}"
         for m in recent_messages
     ])
+
+    cache_key = make_cache_key('answer_hints', {
+        'aiMessage': ai_message,
+        'difficulty': difficulty,
+        'context': conversation_context
+    })
+    cached_hints = get_hint_cache().get(cache_key)
+    if cached_hints:
+        return success_response({
+            'hints': cached_hints,
+            'success': True,
+            'cached': True,
+            'latencyMs': int((time.perf_counter() - started_at) * 1000)
+        })
 
     prompt = f"""You are helping a Korean English learner respond in conversation.
 
@@ -269,7 +274,7 @@ Example format: ["Response 1", "Response 2", "Response 3?"]"""
 
         result = json.loads(response['body'].read())
         result_text = result['content'][0]['text'].strip()
-        print(f"[Hints] Raw response: {result_text}")
+        print(f'[Hints] Raw response: {result_text}')
 
         try:
             if '```' in result_text:
@@ -279,48 +284,55 @@ Example format: ["Response 1", "Response 2", "Response 3?"]"""
                 result_text = result_text.strip()
 
             hints = json.loads(result_text)
-
             if not isinstance(hints, list):
-                raise ValueError("Not a list")
+                raise ValueError('Not a list')
 
             hints = hints[:3]
-
+            get_hint_cache().set(cache_key, hints)
             return success_response({
                 'hints': hints,
-                'success': True
+                'success': True,
+                'cached': False,
+                'latencyMs': int((time.perf_counter() - started_at) * 1000)
             })
         except (json.JSONDecodeError, ValueError) as e:
-            print(f"[Hints] JSON parse error: {e}")
+            print(f'[Hints] JSON parse error: {e}')
             fallback_hints = [
                 "That's interesting, tell me more!",
-                "I see what you mean.",
-                "Could you explain that a bit more?"
+                'I see what you mean.',
+                'Could you explain that a bit more?'
             ]
+            get_hint_cache().set(cache_key, fallback_hints)
             return success_response({
                 'hints': fallback_hints,
                 'success': True,
-                'fallback': True
+                'fallback': True,
+                'cached': False,
+                'latencyMs': int((time.perf_counter() - started_at) * 1000)
             })
 
     except Exception as e:
-        print(f"Generate hints error: {str(e)}")
+        print(f'Generate hints error: {str(e)}')
+        fallback_hints = [
+            'That sounds great!',
+            'I understand.',
+            'What do you think about that?'
+        ]
+        get_hint_cache().set(cache_key, fallback_hints)
         return success_response({
-            'hints': [
-                "That sounds great!",
-                "I understand.",
-                "What do you think about that?"
-            ],
+            'hints': fallback_hints,
             'success': True,
-            'fallback': True
+            'fallback': True,
+            'cached': False,
+            'latencyMs': int((time.perf_counter() - started_at) * 1000)
         })
 
 
 # ============================================
-# 헬퍼 함수들
-# ============================================
+# ?ы띁 ?⑥닔??# ============================================
 
 def _get_user_memory_prompt(user_id):
-    """사용자 메모리 프롬프트 생성"""
+    """?ъ슜??硫붾え由??꾨＼?꾪듃 ?앹꽦"""
     if not user_id:
         return ""
 
@@ -365,15 +377,14 @@ Use this information naturally in conversation. For example, ask follow-up quest
 
 
 def _get_session_history_prompt(user_id):
-    """최근 대화 기록 요약 프롬프트 생성"""
+    """理쒓렐 ???湲곕줉 ?붿빟 ?꾨＼?꾪듃 ?앹꽦"""
     if not user_id:
         return ""
 
     try:
         response = get_dynamodb_table().query(
             KeyConditionExpression=Key('PK').eq(f'USER#{user_id}') & Key('SK').begins_with('SUMMARY#'),
-            ScanIndexForward=False,  # 최신순
-            Limit=5
+            ScanIndexForward=False,  # 理쒖떊??            Limit=5
         )
 
         items = response.get('Items', [])
@@ -388,7 +399,7 @@ def _get_session_history_prompt(user_id):
 
             line = f"- {date}: {summary}"
             if learned:
-                line += f" (배운 표현: {', '.join(learned[:2])})"
+                line += f" (諛곗슫 ?쒗쁽: {', '.join(learned[:2])})"
             history_lines.append(line)
 
         if history_lines:
@@ -399,8 +410,7 @@ def _get_session_history_prompt(user_id):
 These are summaries of your recent conversations with this user:
 {chr(10).join(history_lines)}
 
-【HOW TO USE THIS】
-1. Reference past conversations naturally: "Last time we practiced business emails..."
+?륣OW TO USE THIS??1. Reference past conversations naturally: "Last time we practiced business emails..."
 2. Ask follow-up questions: "How did your presentation go?"
 3. Continue building on what was learned: "Remember the expression 'regarding' we learned?"
 4. Don't repeat the same topics unless the user wants to
@@ -412,7 +422,7 @@ These are summaries of your recent conversations with this user:
 
 
 def _get_conversation_profile_prompt(settings):
-    """맞춤형 대화 프로필 프롬프트 생성"""
+    """留욎땄??????꾨줈???꾨＼?꾪듃 ?앹꽦"""
     profile = settings.get('conversationProfile')
     if not profile:
         return ""
@@ -439,7 +449,7 @@ Use this information to personalize the conversation. Ask about their interests,
 
 
 def _get_custom_scenario_prompt(settings):
-    """커스텀 시나리오 프롬프트 생성"""
+    """而ㅼ뒪? ?쒕굹由ъ삤 ?꾨＼?꾪듃 ?앹꽦"""
     custom_scenario = settings.get('customScenario')
     if not custom_scenario:
         return ""
@@ -462,7 +472,7 @@ If the user makes mistakes, gently correct them while staying in character."""
 
 
 def _get_speech_structure_prompt(settings):
-    """발화 구조 가이드 프롬프트 생성"""
+    """諛쒗솕 援ъ“ 媛?대뱶 ?꾨＼?꾪듃 ?앹꽦"""
     if not settings.get('speechStructureGuide'):
         return ""
 
@@ -471,7 +481,7 @@ def _get_speech_structure_prompt(settings):
 
 
 def _get_correction_focus_prompt(settings):
-    """교정 집중 모드 프롬프트 생성"""
+    """援먯젙 吏묒쨷 紐⑤뱶 ?꾨＼?꾪듃 ?앹꽦"""
     correction_focus = settings.get('correctionFocus')
     if not correction_focus:
         return ""
@@ -479,7 +489,7 @@ def _get_correction_focus_prompt(settings):
 
 
 def _get_calendar_prompt(settings):
-    """구글 캘린더 컨텍스트 프롬프트 생성"""
+    """援ш? 罹섎┛??而⑦뀓?ㅽ듃 ?꾨＼?꾪듃 ?앹꽦"""
     calendar_events = settings.get('calendarEvents', [])
     if not calendar_events:
         return ""
@@ -515,8 +525,7 @@ Current time: {current_time} (Korea Standard Time)
 Today's schedule:
 {chr(10).join(event_lines)}
 
-【HOW TO USE THIS INFORMATION】
-1. You can naturally reference the user's schedule in conversation
+?륣OW TO USE THIS INFORMATION??1. You can naturally reference the user's schedule in conversation
 2. Examples:
    - "I see you have a meeting at 3 PM. Would you like to practice some phrases for that?"
    - "You seem to have a busy day! How's your morning going?"
@@ -525,8 +534,7 @@ Today's schedule:
 4. If the user asks about their schedule, you can help them recall it
 5. Use this to make conversation more personal and relevant
 
-【IMPORTANT】
-- Don't recite the entire schedule unless asked
+?륤MPORTANT??- Don't recite the entire schedule unless asked
 - Use this information subtly and naturally
 - If an event seems work-related, you could offer business English practice
 - If it's a social event, casual conversation might be more appropriate

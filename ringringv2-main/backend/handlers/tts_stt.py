@@ -1,6 +1,5 @@
-"""
-TTS/STT 핸들러
-Text-to-Speech and Speech-to-Text handlers
+﻿"""
+TTS/STT ?몃뱾??Text-to-Speech and Speech-to-Text handlers
 """
 
 import json
@@ -14,18 +13,23 @@ from datetime import datetime
 from urllib.parse import quote
 
 import boto3
-from config import S3_BUCKET, CLAUDE_MODEL
+from config import S3_BUCKET
 from utils.aws_clients import (
     get_dynamodb_table, get_polly, get_transcribe, get_s3,
     get_elevenlabs_api_key
 )
+from utils.cache import make_cache_key, get_tts_cache
 from utils.response import success_response, error_response
 from utils.time_utils import get_now, get_ttl
 from utils.validation import validate_required
 
 
+def _latency_ms(started_at):
+    return int((time.perf_counter() - started_at) * 1000)
+
+
 def handle_stt(body):
-    """음성→텍스트 변환 (AWS Transcribe)"""
+    """?뚯꽦?믫뀓?ㅽ듃 蹂??(AWS Transcribe)"""
     audio_base64 = body.get('audio', '')
     language = body.get('language', 'en-US')
 
@@ -77,45 +81,62 @@ def handle_stt(body):
 
 
 def handle_tts(body):
-    """텍스트→음성 변환 (ElevenLabs)"""
-    text = body.get('text', '')
+    """Text-to-speech with ElevenLabs (Polly fallback) + warm-cache."""
+    started_at = time.perf_counter()
+    text = body.get('text', '').strip()
     settings = body.get('settings', {})
     accent = settings.get('accent', 'us')
     gender = settings.get('gender', 'female')
     conversation_style = settings.get('conversationStyle', 'teacher')
 
-    # ElevenLabs 음성 ID 맵핑
+    if not text:
+        return error_response('No text provided')
+
     voice_map = {
-        ('us', 'female'): 'EXAVITQu4vr4xnSDxMaL',   # Bella
-        ('us', 'male'): 'pNInz6obpgDQGcFmaJgB',     # Adam
-        ('uk', 'female'): 'XB0fDUnXU5powFXDhCwa',   # Charlotte
-        ('uk', 'male'): 'TX3LPaxmHKxFdv7VOQHJ',     # Liam
-        ('au', 'female'): 'EXAVITQu4vr4xnSDxMaL',   # Bella (호주 대체)
-        ('au', 'male'): 'pNInz6obpgDQGcFmaJgB',     # Adam (호주 대체)
-        ('in', 'female'): 'EXAVITQu4vr4xnSDxMaL',   # Bella (인도 대체)
-        ('in', 'male'): 'pNInz6obpgDQGcFmaJgB',     # Adam (인도 대체)
+        ('us', 'female'): 'EXAVITQu4vr4xnSDxMaL',
+        ('us', 'male'): 'pNInz6obpgDQGcFmaJgB',
+        ('uk', 'female'): 'XB0fDUnXU5powFXDhCwa',
+        ('uk', 'male'): 'TX3LPaxmHKxFdv7VOQHJ',
+        ('au', 'female'): 'EXAVITQu4vr4xnSDxMaL',
+        ('au', 'male'): 'pNInz6obpgDQGcFmaJgB',
+        ('in', 'female'): 'EXAVITQu4vr4xnSDxMaL',
+        ('in', 'male'): 'pNInz6obpgDQGcFmaJgB',
     }
 
-    # 애인 스타일은 더 감성적인 음성 사용
     if conversation_style == 'lover':
         voice_id = '21m00Tcm4TlvDq8ikWAM' if gender == 'female' else 'ErXwobaYiN019PkySvjV'
     else:
         voice_id = voice_map.get((accent, gender), 'EXAVITQu4vr4xnSDxMaL')
 
+    cache_key = make_cache_key('tts', {
+        'text': text,
+        'accent': accent,
+        'gender': gender,
+        'conversationStyle': conversation_style,
+        'voiceId': voice_id
+    })
+    cached_payload = get_tts_cache().get(cache_key)
+    if cached_payload:
+        return success_response({
+            **cached_payload,
+            'cached': True,
+            'latencyMs': _latency_ms(started_at)
+        })
+
     try:
         api_key = get_elevenlabs_api_key()
         if not api_key:
-            raise Exception("ElevenLabs API key not found")
+            raise Exception('ElevenLabs API key not found')
 
-        url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format=mp3_44100_128"
+        url = f'https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format=mp3_44100_128'
         headers = {
-            "Accept": "audio/mpeg",
-            "Content-Type": "application/json",
-            "xi-api-key": api_key
+            'Accept': 'audio/mpeg',
+            'Content-Type': 'application/json',
+            'xi-api-key': api_key
         }
         data = json.dumps({
-            "text": text,
-            "model_id": "eleven_multilingual_v2"
+            'text': text,
+            'model_id': 'eleven_multilingual_v2'
         }).encode('utf-8')
 
         req = urllib.request.Request(url, data=data, headers=headers, method='POST')
@@ -123,15 +144,20 @@ def handle_tts(body):
             audio_data = response.read()
             audio_base64 = base64.b64encode(audio_data).decode('utf-8')
 
-        return success_response({
+        response_payload = {
             'audio': audio_base64,
             'contentType': 'audio/mpeg',
             'voice': voice_id,
             'engine': 'elevenlabs'
+        }
+        get_tts_cache().set(cache_key, response_payload)
+        return success_response({
+            **response_payload,
+            'cached': False,
+            'latencyMs': _latency_ms(started_at)
         })
     except Exception as e:
-        print(f"ElevenLabs TTS error: {str(e)}, falling back to Polly")
-        # Polly 폴백
+        print(f'ElevenLabs TTS error: {str(e)}, falling back to Polly')
         try:
             polly = get_polly()
             polly_voice_map = {
@@ -143,19 +169,25 @@ def handle_tts(body):
             polly_voice_id, engine = polly_voice_map.get((accent, gender), ('Joanna', 'neural'))
             response = polly.synthesize_speech(Text=text, OutputFormat='mp3', VoiceId=polly_voice_id, Engine=engine)
             audio_base64 = base64.b64encode(response['AudioStream'].read()).decode('utf-8')
-            return success_response({
+            response_payload = {
                 'audio': audio_base64,
                 'contentType': 'audio/mpeg',
                 'voice': polly_voice_id,
                 'engine': 'polly-fallback'
+            }
+            get_tts_cache().set(cache_key, response_payload)
+            return success_response({
+                **response_payload,
+                'cached': False,
+                'latencyMs': _latency_ms(started_at)
             })
         except Exception as polly_error:
-            print(f"Polly fallback error: {str(polly_error)}")
+            print(f'Polly fallback error: {str(polly_error)}')
             return error_response(str(e), 500)
 
 
 def handle_get_transcribe_url(body):
-    """AWS Transcribe Streaming용 Presigned WebSocket URL 생성"""
+    """AWS Transcribe Streaming??Presigned WebSocket URL ?앹꽦"""
     language = body.get('language', 'en-US')
     sample_rate = body.get('sampleRate', 16000)
 
@@ -247,7 +279,7 @@ def handle_get_transcribe_url(body):
 
 
 def handle_clone_voice(body):
-    """사용자 음성을 ElevenLabs에 업로드하여 음성 클로닝"""
+    """Upload user voice sample to ElevenLabs and create a cloned voice."""
     validation_error = validate_required(body, 'userId', 'audio', 'voiceName')
     if validation_error:
         return validation_error
@@ -343,8 +375,9 @@ def handle_clone_voice(body):
 
 
 def handle_tts_custom_voice(body):
-    """클로닝된 음성으로 TTS 생성 (ElevenLabs)"""
-    text = body.get('text', '')
+    """Generate custom voice TTS (ElevenLabs) with warm-cache."""
+    started_at = time.perf_counter()
+    text = body.get('text', '').strip()
     voice_id = body.get('voiceId', '')
 
     if not text:
@@ -352,25 +385,37 @@ def handle_tts_custom_voice(body):
     if not voice_id:
         return error_response('No voice ID provided')
 
+    cache_key = make_cache_key('tts_custom_voice', {
+        'text': text,
+        'voiceId': voice_id
+    })
+    cached_payload = get_tts_cache().get(cache_key)
+    if cached_payload:
+        return success_response({
+            **cached_payload,
+            'cached': True,
+            'latencyMs': _latency_ms(started_at)
+        })
+
     try:
         api_key = get_elevenlabs_api_key()
         if not api_key:
-            raise Exception("ElevenLabs API key not found")
+            raise Exception('ElevenLabs API key not found')
 
-        url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format=mp3_44100_128"
+        url = f'https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format=mp3_44100_128'
         headers = {
-            "Accept": "audio/mpeg",
-            "Content-Type": "application/json",
-            "xi-api-key": api_key
+            'Accept': 'audio/mpeg',
+            'Content-Type': 'application/json',
+            'xi-api-key': api_key
         }
         data = json.dumps({
-            "text": text,
-            "model_id": "eleven_multilingual_v2",
-            "voice_settings": {
-                "stability": 0.5,
-                "similarity_boost": 0.8,
-                "style": 0.5,
-                "use_speaker_boost": True
+            'text': text,
+            'model_id': 'eleven_multilingual_v2',
+            'voice_settings': {
+                'stability': 0.5,
+                'similarity_boost': 0.8,
+                'style': 0.5,
+                'use_speaker_boost': True
             }
         }).encode('utf-8')
 
@@ -380,13 +425,19 @@ def handle_tts_custom_voice(body):
             audio_data = response.read()
             audio_base64 = base64.b64encode(audio_data).decode('utf-8')
 
-        return success_response({
+        response_payload = {
             'audio': audio_base64,
             'contentType': 'audio/mpeg',
             'voiceId': voice_id,
             'engine': 'elevenlabs-custom'
+        }
+        get_tts_cache().set(cache_key, response_payload)
+        return success_response({
+            **response_payload,
+            'cached': False,
+            'latencyMs': _latency_ms(started_at)
         })
 
     except Exception as e:
-        print(f"Custom voice TTS error: {str(e)}")
+        print(f'Custom voice TTS error: {str(e)}')
         return error_response(str(e), 500)

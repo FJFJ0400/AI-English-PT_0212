@@ -1,7 +1,7 @@
-import { useState, useEffect, useRef } from 'react'
+﻿import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { Mic, MicOff, Volume2, VolumeX, Captions, X, Target } from 'lucide-react'
-import { sendMessage, textToSpeech, textToSpeechWithCustomVoice, playAudioBase64, speechToText, startSession, endSession, saveMessage, translateText, extractUserInfo, stopAllAudio, resetAudioAbort, analyzeConversation, getAnswerHints } from '../utils/api'
+import { sendMessage, textToSpeech, textToSpeechWithCustomVoice, playAudioBase64, speechToText, startSession, endSession, generateSessionSummary, saveMessage, translateText, extractUserInfo, stopAllAudio, resetAudioAbort, analyzeConversation, getAnswerHints } from '../utils/api'
 import { isGoogleCalendarConnected, getTodayEvents, initGoogleCalendar } from '../utils/googleCalendar'
 import AnswerHintPanel from '../components/AnswerHintPanel'
 import { haptic, configureStatusBar } from '../utils/capacitor'
@@ -9,15 +9,15 @@ import { learningStateService } from '../services/learningStateService'
 import { TranscribeStreamingClient } from '../utils/transcribeStreaming'
 import { useUserSettings } from '../context'
 
-// 자막 설정 옵션
+// ?먮쭑 ?ㅼ젙 ?듭뀡
 const SUBTITLE_OPTIONS = [
-  { id: 'all', label: '모두 보기' },
-  { id: 'english', label: '영어만 보기' },
-  { id: 'translation', label: '번역만 보기' },
-  { id: 'off', label: '자막 끄기' },
+  { id: 'all', label: '紐⑤몢 蹂닿린' },
+  { id: 'english', label: '?곸뼱留?蹂닿린' },
+  { id: 'translation', label: '踰덉뿭留?蹂닿린' },
+  { id: 'off', label: '?먮쭑 ?꾧린' },
 ]
 
-// 자막 모드별 버튼 레이블
+// Subtitle button labels by mode
 const SUBTITLE_BUTTON_LABELS = {
   all: '모두 보기',
   english: '영어만',
@@ -25,7 +25,7 @@ const SUBTITLE_BUTTON_LABELS = {
   off: '자막 끄기'
 }
 
-// AI 응답에서 톤 지시어 제거 (예: *in a friendly tone*)
+// AI ?묐떟?먯꽌 ??吏?쒖뼱 ?쒓굅 (?? *in a friendly tone*)
 const cleanSubtitleText = (text) => {
   if (!text) return ''
   return text
@@ -38,7 +38,7 @@ function Call() {
   const navigate = useNavigate()
   const location = useLocation()
 
-  // 커스텀 시나리오 (맞춤 대화 입력에서 전달)
+  // 而ㅼ뒪? ?쒕굹由ъ삤 (留욎땄 ????낅젰?먯꽌 ?꾨떖)
   const customScenario = location.state?.customScenario || null
 
   const [callTime, setCallTime] = useState(0)
@@ -53,14 +53,13 @@ function Call() {
   const [messages, setMessages] = useState([])
   const [interimTranscript, setInterimTranscript] = useState('')
   const [currentSubtitle, setCurrentSubtitle] = useState('')
-  const [displayedSubtitle, setDisplayedSubtitle] = useState('') // 표시용
-  const [subtitleKey, setSubtitleKey] = useState(0) // 애니메이션 트리거용
+  const [displayedSubtitle, setDisplayedSubtitle] = useState('') // ?쒖떆??  const [subtitleKey, setSubtitleKey] = useState(0) // ?좊땲硫붿씠???몃━嫄곗슜
   const [currentTranslation, setCurrentTranslation] = useState('')
   const [turnCount, setTurnCount] = useState(0)
   const [wordCount, setWordCount] = useState(0)
-  const [showLearningGoal, setShowLearningGoal] = useState(true) // 오늘의 학습 목표 표시
+  const [showLearningGoal, setShowLearningGoal] = useState(true) // ?ㅻ뒛???숈뒿 紐⑺몴 ?쒖떆
 
-  // 다음 대답 힌트 상태
+  // ?ㅼ쓬 ????뚰듃 ?곹깭
   const [answerHints, setAnswerHints] = useState([])
   const [hintsLoading, setHintsLoading] = useState(false)
   const [showHintPanel, setShowHintPanel] = useState(true)
@@ -70,14 +69,13 @@ function Call() {
   const turnCountRef = useRef(0)
   const wordCountRef = useRef(0)
   const [sttMode, setSttMode] = useState('streaming') // 'streaming' | 'transcribe'
-  const [userSpeaking, setUserSpeaking] = useState(false) // 사용자가 말하는 중인지
-  const [streamingText, setStreamingText] = useState('') // 실시간 스트리밍 텍스트
-
-  // 세션 관리 (DynamoDB 저장용)
+  const [userSpeaking, setUserSpeaking] = useState(false) // ?ъ슜?먭? 留먰븯??以묒씤吏
+  const [streamingText, setStreamingText] = useState('') // ?ㅼ떆媛??ㅽ듃由щ컢 ?띿뒪??
+  // ?몄뀡 愿由?(DynamoDB ??μ슜)
   const [sessionId] = useState(() => crypto.randomUUID())
   const sessionStartedRef = useRef(false)
 
-  // 구글 캘린더 일정 (AI 컨텍스트용)
+  // 援ш? 罹섎┛???쇱젙 (AI 而⑦뀓?ㅽ듃??
   const calendarEventsRef = useRef([])
 
   const timerRef = useRef(null)
@@ -92,15 +90,14 @@ function Call() {
   const analyserRef = useRef(null)
   const vadIntervalRef = useRef(null)
   const lastSpeechTimeRef = useRef(Date.now())
-  const isSpeakingUserRef = useRef(false) // 사용자가 현재 말하고 있는지
+  const isSpeakingUserRef = useRef(false) // ?ъ슜?먭? ?꾩옱 留먰븯怨??덈뒗吏
 
   // Streaming STT refs
   const streamingClientRef = useRef(null)
-  const streamingStreamRef = useRef(null) // Streaming용 별도 MediaStream
-  const finalTranscriptRef = useRef('') // 최종 확정 텍스트
-  const silenceAfterSpeechTimerRef = useRef(null) // 말 끝난 후 침묵 타이머
+  const streamingStreamRef = useRef(null) // Streaming??蹂꾨룄 MediaStream
+  const finalTranscriptRef = useRef('') // 理쒖쥌 ?뺤젙 ?띿뒪??  const silenceAfterSpeechTimerRef = useRef(null) // 留??앸궃 ??移⑤У ??대㉧
 
-  // 자막 스트리밍 효과용 refs
+  // ?먮쭑 ?ㅽ듃由щ컢 ?④낵??refs
   const subtitleStreamRef = useRef(null)
   const subtitleWordsRef = useRef([])
 
@@ -111,53 +108,52 @@ function Call() {
   const sttModeRef = useRef('transcribe')
   const conversationStartedRef = useRef(false) // Prevent double start in StrictMode
   const audioInitializedRef = useRef(false) // Prevent double audio init in StrictMode
-  const isEndingCallRef = useRef(false) // 통화 종료 중 플래그 (새 오디오 재생 방지)
+  const isEndingCallRef = useRef(false) // ?듯솕 醫낅즺 以??뚮옒洹?(???ㅻ뵒???ъ깮 諛⑹?)
 
-  // 컴포넌트 마운트 시 오디오 abort 플래그 초기화
+  // Reset audio abort flag on mount
   useEffect(() => {
     resetAudioAbort()
     isEndingCallRef.current = false
   }, [])
 
-  // Context에서 튜터 설정 가져오기
+  // Load tutor settings from context
   const { settings, tutorName, tutorInitial, tutorImage, gender } = useUserSettings()
 
-  // 오늘의 학습 목표 메시지 생성
+  // Build contextual learning-goal banner text
   const getLearningGoalMessage = () => {
     const { correctionFocus, speechStructureGuide, speechStructureType } = settings
 
-    // 발화 구조 가이드가 활성화된 경우
     if (speechStructureGuide) {
       if (speechStructureType === 'bpr') {
-        return "오늘은 '배경 → 문제 → 요청' 순서로 말하는 것만 연습합니다"
-      } else if (speechStructureType === 'star') {
-        return "오늘은 'STAR 방식'으로 이야기하는 것만 연습합니다"
+        return "Today's goal: practice a clear background-problem-request structure."
+      }
+      if (speechStructureType === 'star') {
+        return "Today's goal: answer with the STAR structure."
       }
     }
 
-    // 맞춤 교정 포인트가 선택된 경우
     if (correctionFocus) {
       const focusMessages = {
-        grammar: "오늘은 문법 정확도에만 집중합니다",
-        vocabulary: "오늘은 다양한 어휘 사용에만 집중합니다",
-        pronunciation: "오늘은 자연스러운 발음과 억양에만 집중합니다",
-        fluency: "오늘은 막힘없이 유창하게 말하는 것에만 집중합니다"
+        grammar: "Today's goal: focus on grammatical accuracy.",
+        vocabulary: "Today's goal: use a wider range of vocabulary.",
+        pronunciation: "Today's goal: focus on pronunciation and accent clarity.",
+        fluency: "Today's goal: speak more fluently with fewer pauses."
       }
       return focusMessages[correctionFocus] || null
     }
 
-    return null // 설정된 목표가 없으면 null 반환
+    return null
   }
 
   const learningGoalMessage = getLearningGoalMessage()
 
-  // 다음 대답 힌트 생성 함수
+  // ?ㅼ쓬 ????뚰듃 ?앹꽦 ?⑥닔
   const generateAnswerHints = async (aiMessage) => {
-    // 힌트 기능이 비활성화되어 있으면 스킵 (easy 난이도는 자동 활성화)
+    // ?뚰듃 湲곕뒫??鍮꾪솢?깊솕?섏뼱 ?덉쑝硫??ㅽ궢 (easy ?쒖씠?꾨뒗 ?먮룞 ?쒖꽦??
     const hintsEnabled = settings.answerHintsEnabled || settings.difficulty === 'easy'
     if (!hintsEnabled) return
 
-    // 같은 메시지에 대해 중복 생성 방지
+    // 媛숈? 硫붿떆吏?????以묐났 ?앹꽦 諛⑹?
     if (lastAiMessageRef.current === aiMessage) return
     lastAiMessageRef.current = aiMessage
 
@@ -175,10 +171,10 @@ function Call() {
     }
   }
 
-  // AI 응답 완료 후 힌트 생성
+  // AI ?묐떟 ?꾨즺 ???뚰듃 ?앹꽦
   useEffect(() => {
     if (!isSpeaking && lastAiMessageRef.current) {
-      // 힌트 기능 활성화 여부 확인
+      // ?뚰듃 湲곕뒫 ?쒖꽦???щ? ?뺤씤
       const hintsEnabled = settings.answerHintsEnabled || settings.difficulty === 'easy'
       if (hintsEnabled) {
         generateAnswerHints(lastAiMessageRef.current)
@@ -186,11 +182,11 @@ function Call() {
     }
   }, [isSpeaking])
 
-  // VAD 설정
-  const VAD_THRESHOLD = 15 // 음성 감지 임계값 (0-255, 낮을수록 민감)
-  const SILENCE_DURATION = 3000 // 침묵으로 판단하는 시간 (ms) - 3초 (영어 학습자가 생각할 시간 충분히 확보)
-  const MIN_SPEECH_DURATION = 500 // 최소 발화 시간 (ms) - 너무 짧은 소음 무시
-  const MAX_RECORDING_TIME = 60000 // 최대 녹음 시간 60초 (안전장치)
+  // VAD ?ㅼ젙
+  const VAD_THRESHOLD = 15 // ?뚯꽦 媛먯? ?꾧퀎媛?(0-255, ??쓣?섎줉 誘쇨컧)
+  const SILENCE_DURATION = 3000 // 移⑤У?쇰줈 ?먮떒?섎뒗 ?쒓컙 (ms) - 3珥?(?곸뼱 ?숈뒿?먭? ?앷컖???쒓컙 異⑸텇???뺣낫)
+  const MIN_SPEECH_DURATION = 500 // 理쒖냼 諛쒗솕 ?쒓컙 (ms) - ?덈Т 吏㏃? ?뚯쓬 臾댁떆
+  const MAX_RECORDING_TIME = 60000 // 理쒕? ?뱀쓬 ?쒓컙 60珥?(?덉쟾?μ튂)
   const maxRecordingTimerRef = useRef(null)
 
   // Sync refs with state (for closure-safe access)
@@ -199,7 +195,7 @@ function Call() {
   useEffect(() => { isProcessingSTTRef.current = isProcessingSTT }, [isProcessingSTT])
   useEffect(() => { sttModeRef.current = sttMode }, [sttMode])
 
-  // 타이머
+  // ??대㉧
   useEffect(() => {
     timerRef.current = setInterval(() => {
       setCallTime(prev => prev + 1)
@@ -207,26 +203,26 @@ function Call() {
     return () => clearInterval(timerRef.current)
   }, [])
 
-  // 페이지 이탈 시 모든 오디오 강제 중지
+  // ?섏씠吏 ?댄깉 ??紐⑤뱺 ?ㅻ뵒??媛뺤젣 以묒?
   useEffect(() => {
     return () => {
-      // 전역 오디오 모두 중지 (가장 먼저 호출)
+      // ?꾩뿭 ?ㅻ뵒??紐⑤몢 以묒? (媛??癒쇱? ?몄텧)
       stopAllAudio()
       console.log('[Audio] stopAllAudio called on unmount')
 
-      // ElevenLabs/Polly 오디오 중지 (로컬 ref도 정리)
+      // ElevenLabs/Polly ?ㅻ뵒??以묒? (濡쒖뺄 ref???뺣━)
       if (audioRef.current) {
         audioRef.current.pause()
         audioRef.current.currentTime = 0
         audioRef.current = null
         console.log('[Audio] Local audio ref stopped on unmount')
       }
-      // Web Speech API 중지
+      // Web Speech API 以묒?
       if ('speechSynthesis' in window) {
         speechSynthesis.cancel()
         console.log('[TTS] Speech synthesis cancelled on unmount')
       }
-      // 자막 스트리밍 중지
+      // ?먮쭑 ?ㅽ듃由щ컢 以묒?
       if (subtitleStreamRef.current) {
         clearInterval(subtitleStreamRef.current)
         subtitleStreamRef.current = null
@@ -234,7 +230,7 @@ function Call() {
     }
   }, [])
 
-  // 마이크 및 음성 인식 초기화 (StrictMode에서 중복 초기화 방지)
+  // 留덉씠??諛??뚯꽦 ?몄떇 珥덇린??(StrictMode?먯꽌 以묐났 珥덇린??諛⑹?)
   useEffect(() => {
     if (audioInitializedRef.current) return
     audioInitializedRef.current = true
@@ -245,7 +241,7 @@ function Call() {
   }, [])
 
   const initializeAudio = async () => {
-    // 마이크 스트림 초기화 + VAD 설정
+    // 留덉씠???ㅽ듃由?珥덇린??+ VAD ?ㅼ젙
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -258,7 +254,7 @@ function Call() {
       streamRef.current = stream
       console.log('[STT] Microphone stream initialized')
 
-      // VAD용 AudioContext 및 Analyser 설정
+      // VAD??AudioContext 諛?Analyser ?ㅼ젙
       const audioContext = new (window.AudioContext || window.webkitAudioContext)()
       audioContextRef.current = audioContext
 
@@ -273,15 +269,15 @@ function Call() {
       console.log('[VAD] Audio analyser initialized')
     } catch (err) {
       console.error('[STT] Microphone access error:', err)
-      setSttMode('transcribe') // 마이크 접근 실패 시 batch Transcribe로 폴백
+      setSttMode('transcribe') // 留덉씠???묎렐 ?ㅽ뙣 ??batch Transcribe濡??대갚
     }
   }
 
   const cleanupAudio = () => {
-    // 전역 오디오 모두 중지 (가장 먼저)
+    // ?꾩뿭 ?ㅻ뵒??紐⑤몢 以묒? (媛??癒쇱?)
     stopAllAudio()
 
-    // ElevenLabs/Polly 오디오 중지 (로컬 ref 정리)
+    // ElevenLabs/Polly ?ㅻ뵒??以묒? (濡쒖뺄 ref ?뺣━)
     if (audioRef.current) {
       audioRef.current.pause()
       audioRef.current.currentTime = 0
@@ -289,12 +285,12 @@ function Call() {
       console.log('[Audio] Audio element stopped in cleanup')
     }
 
-    // TTS 음성 중지 (Web Speech API)
+    // TTS ?뚯꽦 以묒? (Web Speech API)
     if ('speechSynthesis' in window) {
       speechSynthesis.cancel()
     }
 
-    // Streaming STT 정리
+    // Streaming STT ?뺣━
     if (streamingClientRef.current) {
       streamingClientRef.current.stop()
       streamingClientRef.current = null
@@ -319,7 +315,7 @@ function Call() {
     if (maxRecordingTimerRef.current) {
       clearTimeout(maxRecordingTimerRef.current)
     }
-    // VAD 정리
+    // VAD ?뺣━
     if (vadIntervalRef.current) {
       clearInterval(vadIntervalRef.current)
     }
@@ -328,14 +324,14 @@ function Call() {
     }
   }
 
-  // VAD 모니터링 시작
+  // VAD 紐⑤땲?곕쭅 ?쒖옉
   const startVADMonitoring = () => {
     if (!analyserRef.current) {
       console.log('[VAD] Analyser not available')
       return
     }
 
-    // 기존 VAD 인터벌 정리
+    // 湲곗〈 VAD ?명꽣踰??뺣━
     if (vadIntervalRef.current) {
       clearInterval(vadIntervalRef.current)
     }
@@ -353,7 +349,7 @@ function Call() {
 
       analyserRef.current.getByteFrequencyData(dataArray)
 
-      // 평균 볼륨 계산
+      // ?됯퇏 蹂쇰ⅷ 怨꾩궛
       let sum = 0
       for (let i = 0; i < dataArray.length; i++) {
         sum += dataArray[i]
@@ -362,59 +358,58 @@ function Call() {
 
       const now = Date.now()
 
-      // 음성 감지됨 (임계값 초과)
+      // ?뚯꽦 媛먯???(?꾧퀎媛?珥덇낵)
       if (average > VAD_THRESHOLD) {
         if (!isSpeakingUserRef.current) {
           console.log('[VAD] Speech started, level:', average.toFixed(1))
           speechStartTime = now
-          setUserSpeaking(true) // UI 업데이트
+          setUserSpeaking(true) // UI ?낅뜲?댄듃
         }
         isSpeakingUserRef.current = true
         lastSpeechTimeRef.current = now
       } else {
-        // 음성 감지 안됨
+        // ?뚯꽦 媛먯? ?덈맖
         const silenceTime = now - lastSpeechTimeRef.current
 
-        // 충분히 말한 후 침묵이 지속되면 녹음 중지
+        // 異⑸텇??留먰븳 ??移⑤У??吏?띾릺硫??뱀쓬 以묒?
         if (isSpeakingUserRef.current && silenceTime > SILENCE_DURATION) {
           const speechDuration = speechStartTime ? (lastSpeechTimeRef.current - speechStartTime) : 0
 
-          // 최소 발화 시간을 넘었을 때만 처리
+          // 理쒖냼 諛쒗솕 ?쒓컙???섏뿀???뚮쭔 泥섎━
           if (speechDuration >= MIN_SPEECH_DURATION) {
             console.log('[VAD] Silence detected after', speechDuration, 'ms of speech. Stopping...')
             isSpeakingUserRef.current = false
-            setUserSpeaking(false) // UI 업데이트
+            setUserSpeaking(false) // UI ?낅뜲?댄듃
             stopRecordingAndProcess()
           } else {
-            // 너무 짧은 소음은 무시하고 계속 듣기
+            // ?덈Т 吏㏃? ?뚯쓬? 臾댁떆?섍퀬 怨꾩냽 ?ｊ린
             console.log('[VAD] Short noise ignored, duration:', speechDuration, 'ms')
             isSpeakingUserRef.current = false
-            setUserSpeaking(false) // UI 업데이트
+            setUserSpeaking(false) // UI ?낅뜲?댄듃
             lastSpeechTimeRef.current = now
           }
         }
       }
-    }, 100) // 100ms마다 체크
+    }, 100) // 100ms留덈떎 泥댄겕
 
     console.log('[VAD] Monitoring started')
   }
 
-  // VAD 모니터링 중지
+  // VAD 紐⑤땲?곕쭅 以묒?
   const stopVADMonitoring = () => {
     if (vadIntervalRef.current) {
       clearInterval(vadIntervalRef.current)
       vadIntervalRef.current = null
     }
     isSpeakingUserRef.current = false
-    setUserSpeaking(false) // UI 업데이트
+    setUserSpeaking(false) // UI ?낅뜲?댄듃
     console.log('[VAD] Monitoring stopped')
   }
 
   // ============================================
-  // Streaming STT 함수들
-  // ============================================
+  // Streaming STT ?⑥닔??  // ============================================
 
-  // Streaming STT 시작
+  // Streaming STT ?쒖옉
   const startStreamingSTT = async () => {
     if (streamingClientRef.current) {
       console.log('[Streaming] Already running, stopping first...')
@@ -427,7 +422,7 @@ function Call() {
       setStreamingText('')
       setInterimTranscript('')
 
-      // 마이크 스트림 생성
+      // 留덉씠???ㅽ듃由??앹꽦
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
@@ -438,30 +433,30 @@ function Call() {
       })
       streamingStreamRef.current = stream
 
-      // Transcribe Streaming 클라이언트 생성
+      // Transcribe Streaming ?대씪?댁뼵???앹꽦
       const client = new TranscribeStreamingClient({
         language: 'en-US',
         sampleRate: 16000,
         onPartialTranscript: (text) => {
-          // 실시간 부분 결과 (UI 업데이트)
+          // ?ㅼ떆媛?遺遺?寃곌낵 (UI ?낅뜲?댄듃)
           setStreamingText(text)
           setInterimTranscript(text)
           setUserSpeaking(true)
 
-          // 음성이 감지되면 타이머 리셋
+          // ?뚯꽦??媛먯??섎㈃ ??대㉧ 由ъ뀑
           lastSpeechTimeRef.current = Date.now()
           isSpeakingUserRef.current = true
 
-          // 침묵 타이머 리셋
+          // 移⑤У ??대㉧ 由ъ뀑
           if (silenceAfterSpeechTimerRef.current) {
             clearTimeout(silenceAfterSpeechTimerRef.current)
           }
         },
         onTranscript: (text) => {
-          // 최종 확정 결과 - 이전 텍스트에 추가 (교체 X)
+          // 理쒖쥌 ?뺤젙 寃곌낵 - ?댁쟾 ?띿뒪?몄뿉 異붽? (援먯껜 X)
           console.log('[Streaming] Final transcript:', text)
           if (text && text.trim()) {
-            // 이전 텍스트가 있으면 공백으로 연결
+            // ?댁쟾 ?띿뒪?멸? ?덉쑝硫?怨듬갚?쇰줈 ?곌껐
             if (finalTranscriptRef.current) {
               finalTranscriptRef.current += ' ' + text.trim()
             } else {
@@ -469,7 +464,7 @@ function Call() {
             }
             console.log('[Streaming] Accumulated transcript:', finalTranscriptRef.current)
 
-            // 최종 결과가 오면 잠시 후 처리 (추가 발화 대기)
+            // 理쒖쥌 寃곌낵媛 ?ㅻ㈃ ?좎떆 ??泥섎━ (異붽? 諛쒗솕 ?湲?
             if (silenceAfterSpeechTimerRef.current) {
               clearTimeout(silenceAfterSpeechTimerRef.current)
             }
@@ -479,12 +474,12 @@ function Call() {
                 finalTranscriptRef.current = ''
                 processStreamingResult(finalText)
               }
-            }, 1500) // 1.5초 대기 후 처리 (더 긴 발화 대기)
+            }, 1500) // 1.5珥??湲???泥섎━ (??湲?諛쒗솕 ?湲?
           }
         },
         onError: (error) => {
           console.error('[Streaming] Error:', error)
-          // 스트리밍 실패 시 batch 모드로 폴백
+          // ?ㅽ듃由щ컢 ?ㅽ뙣 ??batch 紐⑤뱶濡??대갚
           setSttMode('transcribe')
           stopStreamingSTT()
           startListening()
@@ -503,13 +498,13 @@ function Call() {
 
     } catch (error) {
       console.error('[Streaming] Start error:', error)
-      // 폴백: batch Transcribe 모드로 전환
+      // ?대갚: batch Transcribe 紐⑤뱶濡??꾪솚
       setSttMode('transcribe')
       startListening()
     }
   }
 
-  // Streaming STT 중지
+  // Streaming STT 以묒?
   const stopStreamingSTT = async () => {
     console.log('[Streaming] Stopping...')
 
@@ -533,28 +528,28 @@ function Call() {
     setStreamingText('')
   }
 
-  // Streaming 결과 처리
+  // Streaming 寃곌낵 泥섎━
   const processStreamingResult = async (text) => {
     if (!text || !text.trim()) {
-      // 텍스트가 없으면 다시 듣기
+      // ?띿뒪?멸? ?놁쑝硫??ㅼ떆 ?ｊ린
       startStreamingSTT()
       return
     }
 
     console.log('[Streaming] Processing result:', text)
 
-    // 스트리밍 중지
+    // ?ㅽ듃由щ컢 以묒?
     await stopStreamingSTT()
 
-    // UI 업데이트
+    // UI ?낅뜲?댄듃
     setInterimTranscript('')
     setStreamingText('')
 
-    // 사용자 발화 처리
+    // ?ъ슜??諛쒗솕 泥섎━
     await handleUserSpeech(text)
   }
 
-  // AWS Transcribe Batch로 처리
+  // AWS Transcribe Batch濡?泥섎━
   const processWithTranscribe = async (audioBlob) => {
     setIsProcessingSTT(true)
 
@@ -562,7 +557,7 @@ function Call() {
       console.log('[STT] Sending audio to AWS Transcribe, size:', audioBlob.size)
       const result = await speechToText(audioBlob, 'en-US')
 
-      // 처리 완료 - handleUserSpeech 호출 전에 플래그 해제
+      // 泥섎━ ?꾨즺 - handleUserSpeech ?몄텧 ?꾩뿉 ?뚮옒洹??댁젣
       setIsProcessingSTT(false)
       setInterimTranscript('')
 
@@ -577,17 +572,16 @@ function Call() {
       console.error('[STT] Transcribe error:', err)
       setIsProcessingSTT(false)
       setInterimTranscript('')
-      // Transcribe 실패 시 streaming 모드로 재시도
-      setSttMode('streaming')
+      // Transcribe ?ㅽ뙣 ??streaming 紐⑤뱶濡??ъ떆??      setSttMode('streaming')
       startListening()
     }
   }
 
-  // 녹음 중지 및 처리
+  // ?뱀쓬 以묒? 諛?泥섎━
   const stopRecordingAndProcess = () => {
     console.log('[STT] stopRecordingAndProcess called')
 
-    // VAD 모니터링 중지
+    // VAD 紐⑤땲?곕쭅 以묒?
     stopVADMonitoring()
 
     if (silenceTimerRef.current) {
@@ -597,7 +591,7 @@ function Call() {
       clearTimeout(maxRecordingTimerRef.current)
     }
 
-    // MediaRecorder 중지 → onstop에서 처리
+    // MediaRecorder 以묒? ??onstop?먯꽌 泥섎━
     if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
       console.log('[STT] Stopping MediaRecorder, chunks:', audioChunksRef.current.length)
       mediaRecorderRef.current.stop()
@@ -608,7 +602,7 @@ function Call() {
     setIsListening(false)
   }
 
-  // 번역 가져오기 (비동기)
+  // 踰덉뿭 媛?몄삤湲?(鍮꾨룞湲?
   const fetchTranslation = async (text) => {
     try {
       const result = await translateText(text)
@@ -622,7 +616,7 @@ function Call() {
     }
   }
 
-  // 첫 인사 시작 (StrictMode에서 중복 실행 방지)
+  // 泥??몄궗 ?쒖옉 (StrictMode?먯꽌 以묐났 ?ㅽ뻾 諛⑹?)
   useEffect(() => {
     if (conversationStartedRef.current) return
     conversationStartedRef.current = true
@@ -632,7 +626,7 @@ function Call() {
   const startConversation = async () => {
     setIsLoading(true)
     try {
-      // 0. 구글 캘린더 일정 로드 (AI 컨텍스트용)
+      // 0. 援ш? 罹섎┛???쇱젙 濡쒕뱶 (AI 而⑦뀓?ㅽ듃??
       try {
         await initGoogleCalendar()
         if (isGoogleCalendarConnected()) {
@@ -644,7 +638,7 @@ function Call() {
         console.warn('[Calendar] Failed to load events:', calErr)
       }
 
-      // 1. DynamoDB에 세션 시작 기록
+      // 1. DynamoDB???몄뀡 ?쒖옉 湲곕줉
       if (!sessionStartedRef.current) {
         sessionStartedRef.current = true
         try {
@@ -655,7 +649,7 @@ function Call() {
         }
       }
 
-      // 2. AI 응답 받기 (커스텀 시나리오 + 캘린더 일정 포함)
+      // 2. AI ?묐떟 諛쏄린 (而ㅼ뒪? ?쒕굹由ъ삤 + 罹섎┛???쇱젙 ?ы븿)
       const callSettings = {
         ...settings,
         ...(customScenario && { customScenario }),
@@ -671,10 +665,10 @@ function Call() {
       setMessages([aiMessage])
       setCurrentSubtitle(response.message)
 
-      // 3. 번역 가져오기 (비동기, TTS 블로킹하지 않음)
+      // 3. 踰덉뿭 媛?몄삤湲?(鍮꾨룞湲? TTS 釉붾줈?뱁븯吏 ?딆쓬)
       fetchTranslation(response.message)
 
-      // 4. 첫 AI 메시지 DynamoDB에 저장
+      // 4. Save first AI message to DynamoDB
       try {
         await saveMessage(sessionId, {
           role: 'assistant',
@@ -686,13 +680,13 @@ function Call() {
         console.error('[DB] Failed to save message:', dbErr)
       }
 
-      // 학습 목표 메시지 숨기기 (3초 후)
+      // Hide learning-goal banner after initial response
       setTimeout(() => setShowLearningGoal(false), 3000)
 
-      // 힌트 생성을 위해 AI 메시지 저장
+      // Keep latest AI message for answer-hint generation
       lastAiMessageRef.current = response.message
 
-      // API 응답 후 통화 종료 체크
+      // API ?묐떟 ???듯솕 醫낅즺 泥댄겕
       if (isEndingCallRef.current) {
         console.log('[StartConversation] Call ended during API - skipping TTS')
         return
@@ -702,7 +696,7 @@ function Call() {
     } catch (err) {
       console.error('Start conversation error:', err)
 
-      // 에러 발생 시에도 통화 종료 체크
+      // ?먮윭 諛쒖깮 ?쒖뿉???듯솕 醫낅즺 泥댄겕
       if (isEndingCallRef.current) {
         return
       }
@@ -718,27 +712,27 @@ function Call() {
     }
   }
 
-  // 자막 스트리밍 효과 (단어 단위로 자연스럽게 나타남)
+  // ?먮쭑 ?ㅽ듃由щ컢 ?④낵 (?⑥뼱 ?⑥쐞濡??먯뿰?ㅻ읇寃??섑???
   const showSubtitleWithFade = (text) => {
     const cleanedText = cleanSubtitleText(text)
     if (!cleanedText) return
 
-    // 이전 스트리밍 중지
+    // ?댁쟾 ?ㅽ듃由щ컢 以묒?
     if (subtitleStreamRef.current) {
       clearInterval(subtitleStreamRef.current)
       subtitleStreamRef.current = null
     }
 
-    // 단어 단위로 분리
+    // ?⑥뼱 ?⑥쐞濡?遺꾨━
     const words = cleanedText.split(' ')
     subtitleWordsRef.current = words
     let currentIndex = 0
 
-    // 초기 상태
+    // 珥덇린 ?곹깭
     setDisplayedSubtitle('')
     setSubtitleKey(prev => prev + 1)
 
-    // 단어별 스트리밍 (50ms 간격 = 초당 20단어)
+    // ?⑥뼱蹂??ㅽ듃由щ컢 (50ms 媛꾧꺽 = 珥덈떦 20?⑥뼱)
     subtitleStreamRef.current = setInterval(() => {
       currentIndex++
       if (currentIndex <= words.length) {
@@ -751,13 +745,13 @@ function Call() {
   }
 
   const speakText = async (text) => {
-    // 통화 종료 중이면 재생하지 않음
+    // ?듯솕 醫낅즺 以묒씠硫??ъ깮?섏? ?딆쓬
     if (isEndingCallRef.current) {
       console.log('[TTS] Blocked - call is ending')
       return
     }
 
-    // 이미 재생 중인 오디오가 있으면 먼저 정지
+    // ?대? ?ъ깮 以묒씤 ?ㅻ뵒?ㅺ? ?덉쑝硫?癒쇱? ?뺤?
     if (audioRef.current) {
       audioRef.current.pause()
       audioRef.current.currentTime = 0
@@ -769,7 +763,7 @@ function Call() {
 
     setIsSpeaking(true)
     setCurrentSubtitle(text)
-    showSubtitleWithFade(text) // 페이드인 효과
+    showSubtitleWithFade(text) // ?섏씠?쒖씤 ?④낵
 
     if (!isSpeakerOn) {
       setTimeout(() => {
@@ -782,7 +776,7 @@ function Call() {
     try {
       let ttsResponse
 
-      // 커스텀 음성(voiceId)이 있으면 ElevenLabs 커스텀 TTS 사용
+      // 而ㅼ뒪? ?뚯꽦(voiceId)???덉쑝硫?ElevenLabs 而ㅼ뒪? TTS ?ъ슜
       if (settings.voiceId) {
         console.log('[TTS] Using custom voice:', settings.voiceId)
         ttsResponse = await textToSpeechWithCustomVoice(text, settings.voiceId, settings)
@@ -790,7 +784,7 @@ function Call() {
         ttsResponse = await textToSpeech(text, settings)
       }
 
-      // 오디오 재생 전 한번 더 체크 (TTS 요청 중 통화 종료 가능)
+      // ?ㅻ뵒???ъ깮 ???쒕쾲 ??泥댄겕 (TTS ?붿껌 以??듯솕 醫낅즺 媛??
       if (isEndingCallRef.current) {
         console.log('[TTS] Audio blocked - call ended during TTS request')
         setIsSpeaking(false)
@@ -801,7 +795,7 @@ function Call() {
         await playAudioBase64(ttsResponse.audio, audioRef)
       }
 
-      // 재생 완료 후에도 체크
+      // ?ъ깮 ?꾨즺 ?꾩뿉??泥댄겕
       if (isEndingCallRef.current) {
         setIsSpeaking(false)
         return
@@ -812,7 +806,7 @@ function Call() {
     } catch (err) {
       console.error('TTS error:', err)
 
-      // 에러 발생 시에도 통화 종료 체크
+      // ?먮윭 諛쒖깮 ?쒖뿉???듯솕 醫낅즺 泥댄겕
       if (isEndingCallRef.current) {
         setIsSpeaking(false)
         return
@@ -839,7 +833,7 @@ function Call() {
   }
 
   const startListening = () => {
-    // 통화 종료 중이면 시작하지 않음
+    // ?듯솕 醫낅즺 以묒씠硫??쒖옉?섏? ?딆쓬
     if (isEndingCallRef.current) {
       console.log('[STT] startListening blocked - call is ending')
       return
@@ -851,7 +845,7 @@ function Call() {
 
     console.log('[STT] startListening - mode:', sttModeRef.current)
 
-    // Streaming 모드인 경우 별도 처리
+    // Streaming 紐⑤뱶??寃쎌슦 蹂꾨룄 泥섎━
     if (sttModeRef.current === 'streaming') {
       startStreamingSTT()
       return
@@ -860,7 +854,7 @@ function Call() {
     setIsListening(true)
     audioChunksRef.current = []
 
-    // MediaRecorder 새로 생성 (한번 stop된 MediaRecorder는 재사용 불가)
+    // MediaRecorder ?덈줈 ?앹꽦 (?쒕쾲 stop??MediaRecorder???ъ궗??遺덇?)
     if (streamRef.current && sttModeRef.current === 'transcribe') {
       try {
         const mediaRecorder = new MediaRecorder(streamRef.current, {
@@ -901,10 +895,10 @@ function Call() {
       }
     }
 
-    // VAD 모니터링 시작 (실시간 음성 감지)
+    // VAD 紐⑤땲?곕쭅 ?쒖옉 (?ㅼ떆媛??뚯꽦 媛먯?)
     startVADMonitoring()
 
-    // 최대 녹음 시간 안전장치 (60초)
+    // 理쒕? ?뱀쓬 ?쒓컙 ?덉쟾?μ튂 (60珥?
     if (maxRecordingTimerRef.current) {
       clearTimeout(maxRecordingTimerRef.current)
     }
@@ -917,13 +911,13 @@ function Call() {
   }
 
   const stopListening = () => {
-    // Streaming 모드인 경우
+    // Streaming 紐⑤뱶??寃쎌슦
     if (sttModeRef.current === 'streaming') {
       stopStreamingSTT()
       return
     }
 
-    // VAD 모니터링 중지
+    // VAD 紐⑤땲?곕쭅 以묒?
     stopVADMonitoring()
 
     if (silenceTimerRef.current) {
@@ -968,7 +962,7 @@ function Call() {
 
   const handleUserSpeech = async (text) => {
     if (!text.trim()) return
-    // 통화 종료 중이면 처리하지 않음
+    // ?듯솕 醫낅즺 以묒씠硫?泥섎━?섏? ?딆쓬
     if (isEndingCallRef.current) return
 
     // Use refs for accurate cumulative tracking (fixes React state batching issue)
@@ -995,7 +989,7 @@ function Call() {
     setWordCount(newWordCount)
     setCurrentSubtitle(text)
 
-    // 사용자 메시지 DynamoDB에 저장
+    // Save user message to DynamoDB
     try {
       await saveMessage(sessionId, {
         role: 'user',
@@ -1016,7 +1010,7 @@ function Call() {
         content: m.content
       }))
 
-      // 커스텀 시나리오 + 캘린더 일정 포함
+      // 而ㅼ뒪? ?쒕굹由ъ삤 + 罹섎┛???쇱젙 ?ы븿
       const callSettings = {
         ...settings,
         ...(customScenario && { customScenario }),
@@ -1032,10 +1026,10 @@ function Call() {
 
       setMessages(prev => [...prev, aiMessage])
 
-      // 번역 가져오기 (비동기, TTS 블로킹하지 않음)
+      // 踰덉뿭 媛?몄삤湲?(鍮꾨룞湲? TTS 釉붾줈?뱁븯吏 ?딆쓬)
       fetchTranslation(response.message)
 
-      // AI 응답 DynamoDB에 저장
+      // Save AI response to DynamoDB
       try {
         await saveMessage(sessionId, {
           role: 'assistant',
@@ -1047,10 +1041,10 @@ function Call() {
         console.error('[DB] Failed to save AI message:', dbErr)
       }
 
-      // 힌트 생성을 위해 AI 메시지 저장
+      // Keep latest AI message for answer-hint generation
       lastAiMessageRef.current = response.message
 
-      // API 응답 후 통화 종료 체크
+      // API ?묐떟 ???듯솕 醫낅즺 泥댄겕
       if (isEndingCallRef.current) {
         console.log('[Chat] Call ended during API request - skipping TTS')
         return
@@ -1059,7 +1053,7 @@ function Call() {
       await speakText(response.message)
     } catch (err) {
       console.error('Chat error:', err)
-      // 에러 발생 시에도 통화 종료 체크
+      // ?먮윭 諛쒖깮 ?쒖뿉???듯솕 醫낅즺 泥댄겕
       if (!isEndingCallRef.current) {
         setTimeout(() => startListening(), 1000)
       }
@@ -1075,22 +1069,22 @@ function Call() {
   }
 
   const handleEndCall = async () => {
-    // 중복 호출 방지
+    // 以묐났 ?몄텧 諛⑹?
     if (isEndingCallRef.current) return
     isEndingCallRef.current = true
 
-    haptic.heavy() // 통화 종료는 강한 햅틱
+    haptic.heavy() // ?듯솕 醫낅즺??媛뺥븳 ?낇떛
     clearInterval(timerRef.current)
 
-    // 1. 모든 상태 플래그 먼저 초기화 (새 오디오 재생 방지)
+    // 1. 紐⑤뱺 ?곹깭 ?뚮옒洹?癒쇱? 珥덇린??(???ㅻ뵒???ъ깮 諛⑹?)
     setIsSpeaking(false)
     setIsListening(false)
     setIsLoading(false)
 
-    // 2. 전역 오디오 중지 (api.js)
+    // 2. ?꾩뿭 ?ㅻ뵒??以묒? (api.js)
     stopAllAudio()
 
-    // 3. 로컬 오디오 ref 중지
+    // 3. 濡쒖뺄 ?ㅻ뵒??ref 以묒?
     if (audioRef.current) {
       try {
         audioRef.current.pause()
@@ -1102,18 +1096,18 @@ function Call() {
       }
     }
 
-    // 4. Web Speech API 중지
+    // 4. Web Speech API 以묒?
     if ('speechSynthesis' in window) {
       speechSynthesis.cancel()
     }
 
-    // 5. 자막 스트리밍 중지
+    // 5. ?먮쭑 ?ㅽ듃由щ컢 以묒?
     if (subtitleStreamRef.current) {
       clearInterval(subtitleStreamRef.current)
       subtitleStreamRef.current = null
     }
 
-    // 6. 모든 audio 태그 강제 중지 (안전장치)
+    // 6. 紐⑤뱺 audio ?쒓렇 媛뺤젣 以묒? (?덉쟾?μ튂)
     document.querySelectorAll('audio').forEach(audio => {
       try {
         audio.pause()
@@ -1122,7 +1116,7 @@ function Call() {
       } catch (e) {}
     })
 
-    // 7. cleanupAudio 호출 (STT, VAD 등 정리)
+    // 7. cleanupAudio ?몄텧 (STT, VAD ???뺣━)
     cleanupAudio()
 
     // Use ref values for accurate counts (state may be stale due to batching)
@@ -1130,15 +1124,32 @@ function Call() {
     const finalWordCount = wordCountRef.current
     console.log('[EndCall] Final counts - turns:', finalTurnCount, 'words:', finalWordCount)
 
-    // DynamoDB에 세션 종료 기록 + 세션 요약 생성
+    // DynamoDB 세션 종료 기록 + 요약은 비동기 분리
     try {
-      const endResult = await endSession(sessionId, callTime, finalTurnCount, finalWordCount, messages)
-      console.log('[DB] Session ended:', sessionId, 'summaryGenerated:', endResult.summaryGenerated)
+      const endResult = await endSession(
+        sessionId,
+        callTime,
+        finalTurnCount,
+        finalWordCount,
+        messages,
+        { deferSummary: true }
+      )
+      console.log('[DB] Session ended:', sessionId, 'summaryGenerated:', endResult.summaryGenerated, 'summaryDeferred:', endResult.summaryDeferred)
+
+      if (endResult.summaryDeferred) {
+        generateSessionSummary(sessionId, messages, callTime, finalTurnCount)
+          .then(summaryResult => {
+            console.log('[DB] Async summary generation done:', sessionId, summaryResult.summaryGenerated)
+          })
+          .catch(summaryErr => {
+            console.error('[DB] Async summary generation failed:', summaryErr)
+          })
+      }
     } catch (dbErr) {
       console.error('[DB] Failed to end session:', dbErr)
     }
 
-    // 대화에서 사용자 정보 추출 (비동기 - 백그라운드 처리)
+    // ??붿뿉???ъ슜???뺣낫 異붿텧 (鍮꾨룞湲?- 諛깃렇?쇱슫??泥섎━)
     if (messages.length >= 4) {
       extractUserInfo(messages)
         .then(res => {
@@ -1149,14 +1160,14 @@ function Call() {
         .catch(err => console.error('[Memory] Extract error:', err))
     }
 
-    // 학습 상태 저장 (Zeigarnik Effect - 상태 기반 알림용)
+    // ?숈뒿 ?곹깭 ???(Zeigarnik Effect - ?곹깭 湲곕컲 ?뚮┝??
     try {
-      // 짧은 대화는 중단된 대화로 저장 (3턴 미만 또는 1분 미만)
+      // 吏㏃? ??붾뒗 以묐떒????붾줈 ???(3??誘몃쭔 ?먮뒗 1遺?誘몃쭔)
       if (finalTurnCount < 3 || callTime < 60) {
         const lastAiMessage = messages.filter(m => m.role === 'assistant').pop()
         learningStateService.saveInterruptedConversation({
           sessionId,
-          topic: customScenario?.title || settings.topic || '일상 대화',
+          topic: customScenario?.title || settings.topic || 'daily',
           lastMessage: lastAiMessage?.content?.substring(0, 100) || '',
           scenario: customScenario,
           turnCount: finalTurnCount
@@ -1164,19 +1175,19 @@ function Call() {
         console.log('[LearningState] Interrupted conversation saved')
       }
 
-      // AI 분석 결과에서 문법 교정/표현 추출 (비동기)
+      // AI 遺꾩꽍 寃곌낵?먯꽌 臾몃쾿 援먯젙/?쒗쁽 異붿텧 (鍮꾨룞湲?
       if (messages.length >= 4) {
         analyzeConversation(messages)
           .then(result => {
-            // API 응답: { analysis: {...}, success: true }
+            // API ?묐떟: { analysis: {...}, success: true }
             const analysisData = result?.analysis
             if (analysisData) {
-              // 문법 교정 저장
+              // Save grammar corrections
               if (analysisData.grammar_corrections?.length > 0) {
                 learningStateService.addGrammarCorrections(analysisData.grammar_corrections, sessionId)
                 console.log('[LearningState] Grammar corrections saved:', analysisData.grammar_corrections.length)
               }
-              // 새로운 표현 저장 (suggested_words + advanced_words)
+              // ?덈줈???쒗쁽 ???(suggested_words + advanced_words)
               const expressions = [
                 ...(analysisData.vocabulary?.suggested_words || []),
                 ...(analysisData.vocabulary?.advanced_words || [])
@@ -1203,7 +1214,7 @@ function Call() {
       turnCount: finalTurnCount,
       wordCount: finalWordCount,
       tutorName,
-      sessionId // 세션 ID 추가
+      sessionId // ?몄뀡 ID 異붽?
     }
     localStorage.setItem('lastCallResult', JSON.stringify(result))
 
@@ -1211,7 +1222,7 @@ function Call() {
     const now = new Date()
     history.unshift({
       id: Date.now(),
-      sessionId, // 세션 ID 추가
+      sessionId, // ?몄뀡 ID 異붽?
       timestamp: now.toISOString(),
       date: now.toLocaleDateString('ko-KR'),
       fullDate: now.toLocaleString('ko-KR'),
@@ -1229,7 +1240,7 @@ function Call() {
   const getSubtitleContent = () => {
     if (subtitleMode === 'off') return null
     if (subtitleMode === 'english') return displayedSubtitle || ''
-    if (subtitleMode === 'translation') return currentTranslation || '(번역 준비 중...)'
+    if (subtitleMode === 'translation') return currentTranslation || '(踰덉뿭 以鍮?以?..)'
     return displayedSubtitle || ''
   }
 
@@ -1251,7 +1262,7 @@ function Call() {
         {/* Tutor Name */}
         <h1 className="tutor-name">{tutorName}</h1>
 
-        {/* 오늘의 학습 목표 배너 */}
+        {/* ?ㅻ뒛???숈뒿 紐⑺몴 諛곕꼫 */}
         {showLearningGoal && learningGoalMessage && (
           <div className="learning-goal-banner">
             <Target size={16} />
@@ -1262,7 +1273,7 @@ function Call() {
         {/* Call Timer */}
         <div className="call-timer">{formatTime(callTime)}</div>
 
-        {/* Subtitle Display - 페이드인 효과 */}
+        {/* Subtitle Display - ?섏씠?쒖씤 ?④낵 */}
         {subtitleMode !== 'off' && subtitleContent && (
           <div className="subtitle-display" key={subtitleKey}>
             <p className="subtitle-text">{subtitleContent}</p>
@@ -1283,7 +1294,7 @@ function Call() {
 
       </div>
 
-      {/* 다음 대답 힌트 패널 */}
+      {/* ?ㅼ쓬 ????뚰듃 ?⑤꼸 */}
       {(settings.answerHintsEnabled || settings.difficulty === 'easy') && (
         <AnswerHintPanel
           hints={answerHints}
@@ -1301,7 +1312,7 @@ function Call() {
             onClick={toggleMute}
           >
             {isMuted ? <MicOff size={24} /> : <Mic size={24} />}
-            <span>{isMuted ? '음소거됨' : '소리끔'}</span>
+            <span>{isMuted ? 'Muted' : 'Mic On'}</span>
           </button>
 
           <button
@@ -1309,7 +1320,7 @@ function Call() {
             onClick={toggleSpeaker}
           >
             {isSpeakerOn ? <Volume2 size={24} /> : <VolumeX size={24} />}
-            <span>{isSpeakerOn ? '스피커' : '스피커 끔'}</span>
+            <span>{isSpeakerOn ? 'Speaker On' : 'Speaker Off'}</span>
           </button>
 
           <button
@@ -1332,12 +1343,12 @@ function Call() {
         </button>
       </div>
 
-      {/* 자막 설정 바텀시트 모달 */}
+      {/* ?먮쭑 ?ㅼ젙 諛뷀??쒗듃 紐⑤떖 */}
       {showSubtitleModal && (
         <div className="modal-overlay" onClick={() => setShowSubtitleModal(false)}>
           <div className="subtitle-modal" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
-              <h3>자막 설정</h3>
+              <h3>?먮쭑 ?ㅼ젙</h3>
               <button className="close-btn" onClick={() => setShowSubtitleModal(false)}>
                 <X size={24} color="#9ca3af" />
               </button>
@@ -1416,7 +1427,7 @@ function Call() {
           margin-bottom: 24px;
         }
 
-        /* 오늘의 학습 목표 배너 */
+        /* ?ㅻ뒛???숈뒿 紐⑺몴 諛곕꼫 */
         .learning-goal-banner {
           display: flex;
           align-items: center;
@@ -1752,3 +1763,4 @@ function Call() {
 }
 
 export default Call
+      // Keep latest AI message for answer-hint generation

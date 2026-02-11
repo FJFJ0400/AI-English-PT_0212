@@ -1,59 +1,74 @@
-"""
-세션 관리 핸들러
-Session management handlers
+﻿"""
+?몄뀡 愿由??몃뱾??Session management handlers
 """
 
 import json
+import time
 from boto3.dynamodb.conditions import Key
 
-from config import CLAUDE_MODEL
+from config import CLAUDE_MODEL, SUMMARY_MIN_TURNS
 from utils.aws_clients import get_dynamodb_table, get_bedrock, get_anthropic_client
+from utils.cache import make_cache_key, get_summary_cache
 from utils.response import success_response, error_response
 from utils.time_utils import get_now, get_ttl
 from utils.validation import get_user_id
 
 
 # ============================================
-# 세션 요약 관련 함수
+# ?몄뀡 ?붿빟 愿???⑥닔
 # ============================================
 
-SESSION_SUMMARY_PROMPT = """다음 영어 대화를 분석하여 JSON 형식으로 요약해주세요.
+SESSION_SUMMARY_PROMPT = """?ㅼ쓬 ?곸뼱 ??붾? 遺꾩꽍?섏뿬 JSON ?뺤떇?쇰줈 ?붿빟?댁＜?몄슂.
 
-대화:
+???
 {conversation}
 
-다음 JSON 형식으로 응답해주세요:
+?ㅼ쓬 JSON ?뺤떇?쇰줈 ?묐떟?댁＜?몄슂:
 {{
-  "summary": "한글로 1-2문장 요약 (무슨 주제로 대화했는지)",
-  "learned_expressions": ["새로 배운 영어 표현 1-3개"],
-  "topics": ["대화 주제 키워드 1-2개"]
+  "summary": "?쒓?濡?1-2臾몄옣 ?붿빟 (臾댁뒯 二쇱젣濡???뷀뻽?붿?)",
+  "learned_expressions": ["?덈줈 諛곗슫 ?곸뼱 ?쒗쁽 1-3媛?],
+  "topics": ["???二쇱젣 ?ㅼ썙??1-2媛?]
 }}
 
-JSON만 출력하세요:"""
+JSON留?異쒕젰?섏꽭??"""
+
+
+def _message_role(message):
+    role = message.get('role')
+    if role:
+        return role
+    if message.get('speaker') == 'ai':
+        return 'assistant'
+    return 'user'
 
 
 def generate_session_summary(messages):
-    """AI로 세션 요약 생성"""
+    """Generate and cache session summary for recent dialogue."""
     if not messages or len(messages) < 2:
         return None
 
-    # 대화 텍스트 포맷팅
     conversation_lines = []
-    for msg in messages[-20:]:  # 최근 20개 메시지만
-        role = msg.get('role', 'user')
+    for msg in messages[-20:]:
+        role = _message_role(msg)
         content = msg.get('content', '')
         if content:
             speaker = 'User' if role == 'user' else 'AI'
-            conversation_lines.append(f"{speaker}: {content}")
+            conversation_lines.append(f'{speaker}: {content}')
 
-    conversation_text = "\n".join(conversation_lines)
+    conversation_text = '\n'.join(conversation_lines)
+    if not conversation_text:
+        return None
+
+    cache_key = make_cache_key('session_summary', {'conversation': conversation_text})
+    cached_summary = get_summary_cache().get(cache_key)
+    if cached_summary:
+        return cached_summary
 
     try:
-        # Claude Direct API 사용 시도
         anthropic = get_anthropic_client()
         if anthropic:
             response = anthropic.messages.create(
-                model="claude-sonnet-4-20250514",
+                model='claude-sonnet-4-20250514',
                 max_tokens=500,
                 messages=[{
                     'role': 'user',
@@ -62,7 +77,6 @@ def generate_session_summary(messages):
             )
             result_text = response.content[0].text
         else:
-            # Bedrock 폴백
             bedrock = get_bedrock()
             response = bedrock.invoke_model(
                 modelId=CLAUDE_MODEL,
@@ -80,22 +94,22 @@ def generate_session_summary(messages):
             result = json.loads(response['body'].read())
             result_text = result['content'][0]['text']
 
-        # JSON 파싱
         if '```json' in result_text:
             result_text = result_text.split('```json')[1].split('```')[0]
         elif '```' in result_text:
             result_text = result_text.split('```')[1].split('```')[0]
 
         summary_data = json.loads(result_text.strip())
+        get_summary_cache().set(cache_key, summary_data)
         return summary_data
 
     except Exception as e:
-        print(f"[SessionSummary] Generation error: {str(e)}")
+        print(f'[SessionSummary] Generation error: {str(e)}')
         return None
 
 
 def save_session_summary(user_id, summary_data, session_meta):
-    """세션 요약 저장 (최대 10개 유지)"""
+    """Persist a generated summary and keep only recent records."""
     if not user_id or not summary_data:
         return False
 
@@ -103,7 +117,6 @@ def save_session_summary(user_id, summary_data, session_meta):
         table = get_dynamodb_table()
         now = get_now()
 
-        # 새 요약 저장
         table.put_item(Item={
             'PK': f'USER#{user_id}',
             'SK': f'SUMMARY#{now}',
@@ -116,12 +129,11 @@ def save_session_summary(user_id, summary_data, session_meta):
             'tutorName': session_meta.get('tutorName'),
             'duration': session_meta.get('duration', 0),
             'turnCount': session_meta.get('turnCount', 0),
-            'date': now[:10],  # YYYY-MM-DD
+            'date': now[:10],
             'createdAt': now,
-            'ttl': get_ttl() + (180 * 24 * 60 * 60)  # 6개월 추가 보관
+            'ttl': get_ttl() + (180 * 24 * 60 * 60)
         })
 
-        # 오래된 요약 삭제 (10개 초과 시)
         _cleanup_old_summaries(user_id, table, keep_count=10)
 
         print(f"[SessionSummary] Saved for user {user_id[:8]}: {summary_data.get('summary', '')[:50]}")
@@ -133,26 +145,25 @@ def save_session_summary(user_id, summary_data, session_meta):
 
 
 def _cleanup_old_summaries(user_id, table, keep_count=10):
-    """오래된 요약 삭제"""
+    """Delete old summary rows and keep most recent N items."""
     try:
         response = table.query(
             KeyConditionExpression=Key('PK').eq(f'USER#{user_id}') & Key('SK').begins_with('SUMMARY#'),
-            ScanIndexForward=False  # 최신순
+            ScanIndexForward=False
         )
 
         items = response.get('Items', [])
         if len(items) > keep_count:
-            # 오래된 항목 삭제
             for item in items[keep_count:]:
                 table.delete_item(Key={'PK': item['PK'], 'SK': item['SK']})
-            print(f"[SessionSummary] Cleaned up {len(items) - keep_count} old summaries")
+            print(f'[SessionSummary] Cleaned up {len(items) - keep_count} old summaries')
 
     except Exception as e:
-        print(f"[SessionSummary] Cleanup error: {str(e)}")
+        print(f'[SessionSummary] Cleanup error: {str(e)}')
 
 
 def handle_get_session_summaries(body):
-    """사용자의 최근 세션 요약 조회"""
+    """Return recent session summaries for a user."""
     user_id = get_user_id(body)
     if not user_id:
         return error_response('userId is required')
@@ -162,7 +173,7 @@ def handle_get_session_summaries(body):
     try:
         response = get_dynamodb_table().query(
             KeyConditionExpression=Key('PK').eq(f'USER#{user_id}') & Key('SK').begins_with('SUMMARY#'),
-            ScanIndexForward=False,  # 최신순
+            ScanIndexForward=False,
             Limit=limit
         )
 
@@ -174,8 +185,8 @@ def handle_get_session_summaries(body):
                 'learnedExpressions': item.get('learnedExpressions', []),
                 'topics': item.get('topics', []),
                 'tutorName': item.get('tutorName'),
-                'duration': int(item.get('duration', 0)),  # Decimal -> int
-                'turnCount': int(item.get('turnCount', 0))  # Decimal -> int
+                'duration': int(item.get('duration', 0)),
+                'turnCount': int(item.get('turnCount', 0))
             })
 
         return success_response({
@@ -184,17 +195,15 @@ def handle_get_session_summaries(body):
         })
 
     except Exception as e:
-        print(f"Get session summaries error: {str(e)}")
+        print(f'Get session summaries error: {str(e)}')
         return error_response(str(e), 500)
 
-
 # ============================================
-# 기존 세션 핸들러
-# ============================================
+# 湲곗〈 ?몄뀡 ?몃뱾??# ============================================
 
 
 def handle_start_session(body):
-    """새 대화 세션 시작"""
+    """??????몄뀡 ?쒖옉"""
     device_id = body.get('userId') or body.get('deviceId')
     session_id = body.get('sessionId')
 
@@ -239,8 +248,18 @@ def handle_start_session(body):
         return error_response(str(e), 500)
 
 
+def _build_session_meta(session_id, session_item, duration, turn_count):
+    return {
+        'sessionId': session_id,
+        'tutorName': session_item.get('tutorName'),
+        'duration': duration,
+        'turnCount': turn_count
+    }
+
+
 def handle_end_session(body):
-    """세션 종료 및 통계 업데이트"""
+    """End session and optionally defer summary generation."""
+    started_at = time.perf_counter()
     device_id = body.get('userId') or body.get('deviceId')
     session_id = body.get('sessionId')
 
@@ -271,6 +290,7 @@ def handle_end_session(body):
         duration = body.get('duration', 0)
         turn_count = body.get('turnCount', 0)
         word_count = body.get('wordCount', 0)
+        defer_summary = bool(body.get('deferSummary', False))
 
         table.update_item(
             Key={'PK': session_item['PK'], 'SK': session_item['SK']},
@@ -285,37 +305,103 @@ def handle_end_session(body):
             }
         )
 
-        # 세션 요약 생성 (4턴 이상인 경우)
         summary_generated = False
+        summary_deferred = False
         messages = body.get('messages', [])
-        if turn_count >= 4 and messages:
-            try:
-                summary_data = generate_session_summary(messages)
-                if summary_data:
-                    session_meta = {
-                        'sessionId': session_id,
-                        'tutorName': session_item.get('tutorName'),
-                        'duration': duration,
-                        'turnCount': turn_count
-                    }
-                    save_session_summary(device_id, summary_data, session_meta)
-                    summary_generated = True
-                    print(f"[EndSession] Summary generated for session {session_id}")
-            except Exception as summary_err:
-                print(f"[EndSession] Summary generation failed: {str(summary_err)}")
+        should_generate_summary = turn_count >= SUMMARY_MIN_TURNS and bool(messages)
+
+        if should_generate_summary:
+            if defer_summary:
+                summary_deferred = True
+            else:
+                try:
+                    summary_data = generate_session_summary(messages)
+                    if summary_data:
+                        session_meta = _build_session_meta(session_id, session_item, duration, turn_count)
+                        save_session_summary(device_id, summary_data, session_meta)
+                        summary_generated = True
+                        print(f'[EndSession] Summary generated for session {session_id}')
+                except Exception as summary_err:
+                    print(f'[EndSession] Summary generation failed: {str(summary_err)}')
 
         return success_response({
             'success': True,
             'endedAt': now,
-            'summaryGenerated': summary_generated
+            'summaryGenerated': summary_generated,
+            'summaryDeferred': summary_deferred,
+            'latencyMs': int((time.perf_counter() - started_at) * 1000)
         })
     except Exception as e:
-        print(f"End session error: {str(e)}")
+        print(f'End session error: {str(e)}')
+        return error_response(str(e), 500)
+
+
+def handle_generate_session_summary(body):
+    """Generate session summary as a separate call for lower end-session latency."""
+    started_at = time.perf_counter()
+    user_id = body.get('userId') or body.get('deviceId')
+    session_id = body.get('sessionId')
+    messages = body.get('messages', [])
+    turn_count = int(body.get('turnCount', 0) or 0)
+    duration = int(body.get('duration', 0) or 0)
+
+    if not user_id or not session_id:
+        return error_response('userId/deviceId and sessionId are required')
+
+    if turn_count < SUMMARY_MIN_TURNS:
+        user_turns = len([m for m in messages if _message_role(m) == 'user'])
+        turn_count = max(turn_count, user_turns)
+
+    if turn_count < SUMMARY_MIN_TURNS or not messages:
+        return success_response({
+            'success': True,
+            'summaryGenerated': False,
+            'skipped': True,
+            'reason': 'insufficient_turns_or_messages',
+            'latencyMs': int((time.perf_counter() - started_at) * 1000)
+        })
+
+    try:
+        table = get_dynamodb_table()
+        response = table.query(
+            IndexName='GSI1',
+            KeyConditionExpression='GSI1PK = :pk AND GSI1SK = :sk',
+            ExpressionAttributeValues={
+                ':pk': f'SESSION#{session_id}',
+                ':sk': 'META'
+            }
+        )
+        items = response.get('Items', [])
+        if not items:
+            return error_response('Session not found', 404)
+
+        session_item = items[0]
+        if session_item.get('deviceId') != user_id:
+            return error_response('Access denied', 403)
+
+        summary_data = generate_session_summary(messages)
+        if not summary_data:
+            return success_response({
+                'success': True,
+                'summaryGenerated': False,
+                'latencyMs': int((time.perf_counter() - started_at) * 1000)
+            })
+
+        session_meta = _build_session_meta(session_id, session_item, duration, turn_count)
+        saved = save_session_summary(user_id, summary_data, session_meta)
+
+        return success_response({
+            'success': True,
+            'summaryGenerated': bool(saved),
+            'latencyMs': int((time.perf_counter() - started_at) * 1000)
+        })
+    except Exception as e:
+        print(f'Generate session summary error: {str(e)}')
         return error_response(str(e), 500)
 
 
 def handle_save_message(body):
-    """대화 메시지 저장"""
+    """Persist a single conversation message."""
     device_id = get_user_id(body)
     session_id = body.get('sessionId')
 
@@ -351,7 +437,7 @@ def handle_save_message(body):
 
 
 def handle_get_sessions(body):
-    """사용자의 세션 목록 조회"""
+    """?ъ슜?먯쓽 ?몄뀡 紐⑸줉 議고쉶"""
     device_id = body.get('userId') or body.get('deviceId')
     if not device_id:
         return error_response('userId or deviceId is required')
@@ -421,7 +507,7 @@ def handle_get_sessions(body):
 
 
 def handle_get_session_detail(body):
-    """특정 세션의 상세 정보 조회"""
+    """?뱀젙 ?몄뀡???곸꽭 ?뺣낫 議고쉶"""
     device_id = get_user_id(body)
     session_id = body.get('sessionId')
 
@@ -466,7 +552,7 @@ def handle_get_session_detail(body):
 
 
 def handle_delete_session(body):
-    """세션 삭제"""
+    """?몄뀡 ??젣"""
     device_id = get_user_id(body)
     session_id = body.get('sessionId')
 
