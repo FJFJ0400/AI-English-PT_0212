@@ -1,0 +1,239 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'AI English Call - Scheduled Call Push Notification Stack'
+
+# ============================================
+# 파라미터
+# ============================================
+Parameters:
+  Environment:
+    Type: String
+    Default: prod
+    AllowedValues: [dev, staging, prod]
+    Description: Deployment environment
+
+  FirebaseProjectId:
+    Type: String
+    Default: ai-english-call
+    Description: Firebase Project ID
+
+  FirebaseClientEmail:
+    Type: String
+    NoEcho: true
+    Description: Firebase Service Account Client Email
+
+  FirebasePrivateKey:
+    Type: String
+    NoEcho: true
+    Description: Firebase Service Account Private Key (with escaped newlines)
+
+# ============================================
+# 리소스
+# ============================================
+Resources:
+
+  # ------------------------------------------
+  # DynamoDB Tables
+  # ------------------------------------------
+
+  # 전화 예약 테이블
+  SchedulesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'ai-english-call-schedules-${Environment}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: scheduledAt
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: scheduledAt
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: status-scheduledAt-index
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: scheduledAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Application
+          Value: ai-english-call
+
+  # FCM 토큰 테이블
+  FcmTokensTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'ai-english-fcm-tokens-${Environment}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: deviceId
+          AttributeType: S
+        - AttributeName: userId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: deviceId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: userId-index
+          KeySchema:
+            - AttributeName: userId
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Application
+          Value: ai-english-call
+
+  # ------------------------------------------
+  # IAM Role
+  # ------------------------------------------
+
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'ai-english-scheduled-push-role-${Environment}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: DynamoDBAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                  - dynamodb:GetItem
+                  - dynamodb:UpdateItem
+                Resource:
+                  - !GetAtt SchedulesTable.Arn
+                  - !Sub '${SchedulesTable.Arn}/index/*'
+                  - !GetAtt FcmTokensTable.Arn
+                  - !Sub '${FcmTokensTable.Arn}/index/*'
+
+  # ------------------------------------------
+  # Lambda Function
+  # ------------------------------------------
+
+  ScheduledCallPushFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub 'ai-english-scheduled-call-push-${Environment}'
+      Runtime: nodejs18.x
+      Handler: index.handler
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Timeout: 60
+      MemorySize: 256
+      Environment:
+        Variables:
+          SCHEDULES_TABLE: !Ref SchedulesTable
+          FCM_TOKENS_TABLE: !Ref FcmTokensTable
+          FIREBASE_PROJECT_ID: !Ref FirebaseProjectId
+          FIREBASE_CLIENT_EMAIL: !Ref FirebaseClientEmail
+          FIREBASE_PRIVATE_KEY: !Ref FirebasePrivateKey
+      Code:
+        ZipFile: |
+          // Placeholder - 실제 코드는 별도 배포
+          exports.handler = async (event) => {
+            console.log('Placeholder - deploy actual code');
+            return { statusCode: 200 };
+          };
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Application
+          Value: ai-english-call
+
+  # Lambda 권한 (EventBridge에서 호출 허용)
+  LambdaInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ScheduledCallPushFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt ScheduledPushRule.Arn
+
+  # ------------------------------------------
+  # EventBridge Rule (1분마다 실행)
+  # ------------------------------------------
+
+  ScheduledPushRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub 'ai-english-call-push-every-minute-${Environment}'
+      Description: 'AI 영어 전화 예약 푸시 알림 (매 1분)'
+      ScheduleExpression: 'rate(1 minute)'
+      State: ENABLED
+      Targets:
+        - Id: ScheduledCallPushTarget
+          Arn: !GetAtt ScheduledCallPushFunction.Arn
+
+  # ------------------------------------------
+  # CloudWatch Alarm (오류 모니터링)
+  # ------------------------------------------
+
+  LambdaErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub 'ai-english-scheduled-push-errors-${Environment}'
+      AlarmDescription: 'Lambda 함수 오류 알림'
+      MetricName: Errors
+      Namespace: AWS/Lambda
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ScheduledCallPushFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+# ============================================
+# 출력
+# ============================================
+Outputs:
+  SchedulesTableName:
+    Description: 전화 예약 DynamoDB 테이블 이름
+    Value: !Ref SchedulesTable
+    Export:
+      Name: !Sub '${AWS::StackName}-SchedulesTable'
+
+  FcmTokensTableName:
+    Description: FCM 토큰 DynamoDB 테이블 이름
+    Value: !Ref FcmTokensTable
+    Export:
+      Name: !Sub '${AWS::StackName}-FcmTokensTable'
+
+  LambdaFunctionArn:
+    Description: Lambda 함수 ARN
+    Value: !GetAtt ScheduledCallPushFunction.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-LambdaArn'
+
+  EventBridgeRuleArn:
+    Description: EventBridge 규칙 ARN
+    Value: !GetAtt ScheduledPushRule.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-EventBridgeRule'

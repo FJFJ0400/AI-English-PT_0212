@@ -1,0 +1,32 @@
+"""
+유틸리티 모듈
+Utility modules for the backend
+"""
+
+from .aws_clients import (
+    get_bedrock,
+    get_polly,
+    get_transcribe,
+    get_translate,
+    get_s3,
+    get_dynamodb_table,
+    get_secretsmanager,
+    get_elevenlabs_api_key
+)
+
+from .response import (
+    make_response,
+    success_response,
+    error_response
+)
+
+from .time_utils import (
+    get_now,
+    get_ttl,
+    get_kst_date
+)
+
+from .validation import (
+    validate_required,
+    get_user_id
+)

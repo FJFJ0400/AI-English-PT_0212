@@ -1,0 +1,535 @@
+"""
+AI 대화 핸들러
+AI conversation, translation, analysis, and hints handlers
+"""
+
+import json
+import re
+from datetime import datetime, timezone, timedelta
+
+from boto3.dynamodb.conditions import Key
+
+from config import CLAUDE_MODEL
+from utils.aws_clients import get_dynamodb_table, get_bedrock, get_translate
+from utils.response import success_response, error_response
+from prompts.system import SYSTEM_PROMPT, CONVERSATION_STYLE_PROMPTS
+from prompts.analysis import ANALYSIS_PROMPT
+from prompts.correction import CORRECTION_FOCUS_PROMPTS, SPEECH_STRUCTURE_PROMPTS
+
+
+# 악센트/레벨/토픽 매핑
+ACCENT_MAP = {
+    'us': 'American English',
+    'uk': 'British English',
+    'au': 'Australian English',
+    'in': 'Indian English'
+}
+
+LEVEL_MAP = {
+    'beginner': 'Beginner (use simple words and short sentences)',
+    'intermediate': 'Intermediate (normal conversation level)',
+    'advanced': 'Advanced (use complex vocabulary and idioms)'
+}
+
+TOPIC_MAP = {
+    'business': 'Business and workplace situations',
+    'daily': 'Daily life and casual conversation (weekend plans, hobbies, meeting friends)',
+    'travel': 'Travel and tourism (trip planning, airport conversations, hotel bookings, sightseeing)',
+    'interview': 'Job interviews and professional settings',
+    'youtube': 'YouTube trends, popular videos analysis, and creator culture',
+    'food': 'Food and cooking (explaining recipes, ordering at restaurants, food reviews, cooking tips)',
+    'career': 'Work and career (office life, job changes, interview practice, business communication)',
+    'tech': 'Technology and trends (AI technology, smartphones, app recommendations, tech news)',
+    'education': 'Education and self-development (learning methods, certifications, online courses, goal setting)',
+    'health': 'Health and fitness (exercise routines, health management, diet, stress relief)',
+    'culture': 'Culture and arts (movie reviews, music recommendations, exhibitions, performances)',
+    'news': 'Current events and news (latest news, economic issues, social phenomena, global trends)'
+}
+
+# 관심사 라벨 매핑
+INTEREST_LABELS = {
+    'tech': 'IT/Development', 'marketing': 'Marketing', 'finance': 'Finance/Investment',
+    'design': 'Design', 'startup': 'Startups', 'consulting': 'Consulting',
+    'movies': 'Movies', 'music': 'Music', 'kpop': 'K-POP', 'drama': 'TV Series',
+    'youtube': 'YouTube', 'podcast': 'Podcasts',
+    'food': 'Food/Cooking', 'travel': 'Travel', 'fitness': 'Fitness',
+    'fashion': 'Fashion', 'beauty': 'Beauty', 'cafe': 'Cafes/Desserts',
+    'gaming': 'Gaming', 'reading': 'Reading', 'photography': 'Photography',
+    'art': 'Art', 'pets': 'Pets', 'plants': 'Gardening',
+    'language': 'Languages', 'career': 'Career Development', 'certificate': 'Certifications',
+    'coding': 'Coding', 'mba': 'Business/MBA', 'writing': 'Writing',
+    'networking': 'Networking', 'dating': 'Dating', 'family': 'Family',
+    'friends': 'Friendships', 'parenting': 'Parenting', 'volunteer': 'Volunteering'
+}
+
+
+def handle_chat(body):
+    """AI 대화 처리 (Bedrock Claude Haiku)"""
+    messages = body.get('messages', [])
+    settings = body.get('settings', {})
+    user_id = body.get('userId', '')
+
+    # 대화 스타일
+    conversation_style = settings.get('conversationStyle', 'teacher')
+    style_prompt = CONVERSATION_STYLE_PROMPTS.get(
+        conversation_style,
+        CONVERSATION_STYLE_PROMPTS['teacher']
+    )
+
+    # 사용자 메모리 조회
+    user_memory_prompt = _get_user_memory_prompt(user_id)
+
+    # 최근 대화 기록 요약
+    session_history_prompt = _get_session_history_prompt(user_id)
+
+    # 맞춤형 대화 프로필
+    conversation_profile_prompt = _get_conversation_profile_prompt(settings)
+
+    # 커스텀 시나리오
+    custom_scenario_prompt = _get_custom_scenario_prompt(settings)
+
+    # 발화 구조 가이드
+    speech_structure_prompt = _get_speech_structure_prompt(settings)
+
+    # 교정 집중 모드
+    correction_focus_prompt = _get_correction_focus_prompt(settings)
+
+    # 구글 캘린더 컨텍스트
+    calendar_prompt = _get_calendar_prompt(settings)
+
+    # 시스템 프롬프트 조립
+    system = SYSTEM_PROMPT.format(
+        accent=ACCENT_MAP.get(settings.get('accent', 'us'), 'American English'),
+        level=LEVEL_MAP.get(settings.get('level', 'intermediate'), 'Intermediate'),
+        topic=TOPIC_MAP.get(settings.get('topic', 'business'), 'Business'),
+        conversation_style=style_prompt
+    ) + user_memory_prompt + session_history_prompt + conversation_profile_prompt + custom_scenario_prompt + speech_structure_prompt + correction_focus_prompt + calendar_prompt
+
+    # 메시지 포맷팅
+    claude_messages = [
+        {'role': m.get('role', 'user'), 'content': m.get('content', '')}
+        for m in messages
+    ]
+    if not claude_messages:
+        claude_messages = [{'role': 'user', 'content': "Hello, let's start our English practice session."}]
+
+    # Claude 호출
+    response = get_bedrock().invoke_model(
+        modelId=CLAUDE_MODEL,
+        contentType='application/json',
+        accept='application/json',
+        body=json.dumps({
+            'anthropic_version': 'bedrock-2023-05-31',
+            'max_tokens': 300,
+            'system': system,
+            'messages': claude_messages
+        })
+    )
+
+    result = json.loads(response['body'].read())
+    return success_response({
+        'message': result['content'][0]['text'],
+        'role': 'assistant'
+    })
+
+
+def handle_translate(body):
+    """영어→한국어 번역 (Amazon Translate)"""
+    text = body.get('text', '')
+    source_lang = body.get('sourceLang', 'en')
+    target_lang = body.get('targetLang', 'ko')
+
+    if not text:
+        return error_response('No text to translate')
+
+    try:
+        response = get_translate().translate_text(
+            Text=text,
+            SourceLanguageCode=source_lang,
+            TargetLanguageCode=target_lang
+        )
+        return success_response({
+            'translation': response['TranslatedText'],
+            'sourceLang': source_lang,
+            'targetLang': target_lang,
+            'success': True
+        })
+    except Exception as e:
+        print(f"Translate error: {str(e)}")
+        return error_response(str(e), 500)
+
+
+def handle_analyze(body):
+    """대화 분석 (AI 기반 CAFP 점수, 문법, 필러 분석)"""
+    messages = body.get('messages', [])
+
+    if not messages:
+        return error_response('No messages to analyze')
+
+    conversation_text = '\n'.join(
+        f"{m.get('role', m.get('speaker', 'user'))}: {m.get('content', m.get('en', ''))}"
+        for m in messages if m.get('role', m.get('speaker')) in ['user', 'assistant']
+    )
+
+    user_text = ' '.join(
+        m.get('content', m.get('en', ''))
+        for m in messages if m.get('role', m.get('speaker')) == 'user'
+    ).lower()
+
+    filler_words = ['um', 'uh', 'like', 'you know', 'basically', 'actually', 'literally', 'i mean', 'so', 'well', 'kind of', 'sort of']
+    found_fillers = [f for filler in filler_words for f in [filler] * len(re.findall(r'\b' + filler + r'\b', user_text))]
+
+    try:
+        response = get_bedrock().invoke_model(
+            modelId=CLAUDE_MODEL,
+            contentType='application/json',
+            accept='application/json',
+            body=json.dumps({
+                'anthropic_version': 'bedrock-2023-05-31',
+                'max_tokens': 1500,
+                'messages': [{'role': 'user', 'content': ANALYSIS_PROMPT.format(conversation=conversation_text)}]
+            })
+        )
+
+        result = json.loads(response['body'].read())
+        json_match = re.search(r'\{[\s\S]*\}', result['content'][0]['text'])
+        if json_match:
+            return success_response({'analysis': json.loads(json_match.group()), 'success': True})
+        raise ValueError("No JSON found in response")
+
+    except Exception as e:
+        print(f"Analysis error: {str(e)}")
+        word_count = len(user_text.split())
+        return success_response({
+            'analysis': {
+                'cafp_scores': {'complexity': 70, 'accuracy': 75, 'fluency': 72, 'pronunciation': 78},
+                'fillers': {'count': len(found_fillers), 'words': found_fillers, 'percentage': round(len(found_fillers) / max(word_count, 1) * 100, 1)},
+                'grammar_corrections': [],
+                'vocabulary': {'total_words': word_count, 'unique_words': len(set(user_text.split())), 'advanced_words': [], 'suggested_words': []},
+                'overall_feedback': '대화를 잘 하셨습니다! 계속 연습하시면 더 좋아질 거예요.',
+                'improvement_tips': ['더 다양한 어휘를 사용해보세요', '문장을 조금 더 길게 만들어보세요', '필러 단어 사용을 줄여보세요']
+            },
+            'success': True,
+            'fallback': True
+        })
+
+
+def handle_generate_hints(body):
+    """대화 맥락에 맞는 다음 대답 힌트 생성"""
+    messages = body.get('messages', [])
+    ai_message = body.get('aiMessage', '')
+    settings = body.get('settings', {})
+    difficulty = settings.get('difficulty', 'intermediate')
+
+    level_guidance = {
+        'easy': 'SIMPLE (5-10 words, basic vocabulary, present tense preferred)',
+        'intermediate': 'MODERATE (8-15 words, varied vocabulary, mix of tenses)',
+        'advanced': 'NATURAL (10-20 words, sophisticated vocabulary, complex structures)'
+    }
+
+    level = level_guidance.get(difficulty, level_guidance['intermediate'])
+
+    recent_messages = messages[-4:] if len(messages) > 4 else messages
+    conversation_context = '\n'.join([
+        f"{'User' if m.get('speaker') == 'user' else 'AI'}: {m.get('content', '')}"
+        for m in recent_messages
+    ])
+
+    prompt = f"""You are helping a Korean English learner respond in conversation.
+
+The AI tutor just said: "{ai_message}"
+
+Recent conversation:
+{conversation_context}
+
+Generate exactly 3 natural response suggestions that the learner could say next.
+
+Requirements:
+- Difficulty level: {level}
+- Each hint must be a COMPLETE, natural sentence
+- Provide variety: one agreeing response, one sharing personal experience, one follow-up question
+- Keep responses appropriate to the conversation topic
+- Make hints feel natural, not scripted
+- For Korean learners: avoid complex idioms at easy level
+
+IMPORTANT: Return ONLY a valid JSON array with exactly 3 strings. No explanation, no markdown.
+Example format: ["Response 1", "Response 2", "Response 3?"]"""
+
+    try:
+        response = get_bedrock().invoke_model(
+            modelId=CLAUDE_MODEL,
+            contentType='application/json',
+            accept='application/json',
+            body=json.dumps({
+                'anthropic_version': 'bedrock-2023-05-31',
+                'max_tokens': 300,
+                'messages': [{'role': 'user', 'content': prompt}]
+            })
+        )
+
+        result = json.loads(response['body'].read())
+        result_text = result['content'][0]['text'].strip()
+        print(f"[Hints] Raw response: {result_text}")
+
+        try:
+            if '```' in result_text:
+                result_text = result_text.split('```')[1]
+                if result_text.startswith('json'):
+                    result_text = result_text[4:]
+                result_text = result_text.strip()
+
+            hints = json.loads(result_text)
+
+            if not isinstance(hints, list):
+                raise ValueError("Not a list")
+
+            hints = hints[:3]
+
+            return success_response({
+                'hints': hints,
+                'success': True
+            })
+        except (json.JSONDecodeError, ValueError) as e:
+            print(f"[Hints] JSON parse error: {e}")
+            fallback_hints = [
+                "That's interesting, tell me more!",
+                "I see what you mean.",
+                "Could you explain that a bit more?"
+            ]
+            return success_response({
+                'hints': fallback_hints,
+                'success': True,
+                'fallback': True
+            })
+
+    except Exception as e:
+        print(f"Generate hints error: {str(e)}")
+        return success_response({
+            'hints': [
+                "That sounds great!",
+                "I understand.",
+                "What do you think about that?"
+            ],
+            'success': True,
+            'fallback': True
+        })
+
+
+# ============================================
+# 헬퍼 함수들
+# ============================================
+
+def _get_user_memory_prompt(user_id):
+    """사용자 메모리 프롬프트 생성"""
+    if not user_id:
+        return ""
+
+    try:
+        response = get_dynamodb_table().get_item(
+            Key={'PK': f'USER#{user_id}', 'SK': 'MEMORY'}
+        )
+        memory_item = response.get('Item')
+        if memory_item and memory_item.get('memory'):
+            memory = memory_item.get('memory')
+            memory_parts = []
+            if memory.get('name'):
+                memory_parts.append(f"- Name: {memory['name']}")
+            if memory.get('job'):
+                memory_parts.append(f"- Job: {memory['job']}")
+            if memory.get('company'):
+                memory_parts.append(f"- Company: {memory['company']}")
+            if memory.get('hobbies'):
+                memory_parts.append(f"- Hobbies: {', '.join(memory['hobbies'][:5])}")
+            if memory.get('location'):
+                memory_parts.append(f"- Location: {memory['location']}")
+            if memory.get('family'):
+                memory_parts.append(f"- Family: {memory['family']}")
+            if memory.get('recent_events'):
+                memory_parts.append(f"- Recent events: {', '.join(memory['recent_events'][:3])}")
+            if memory.get('goals'):
+                memory_parts.append(f"- Goals: {', '.join(memory['goals'][:3])}")
+            if memory.get('preferences'):
+                memory_parts.append(f"- Preferences: {', '.join(memory['preferences'][:3])}")
+
+            if memory_parts:
+                return f"""
+
+IMPORTANT - You remember these facts about this user from previous conversations:
+{chr(10).join(memory_parts)}
+
+Use this information naturally in conversation. For example, ask follow-up questions about their job, reference their hobbies, or ask about recent events they mentioned. This makes the conversation more personal and engaging."""
+    except Exception as e:
+        print(f"[Chat] Memory load error: {str(e)}")
+
+    return ""
+
+
+def _get_session_history_prompt(user_id):
+    """최근 대화 기록 요약 프롬프트 생성"""
+    if not user_id:
+        return ""
+
+    try:
+        response = get_dynamodb_table().query(
+            KeyConditionExpression=Key('PK').eq(f'USER#{user_id}') & Key('SK').begins_with('SUMMARY#'),
+            ScanIndexForward=False,  # 최신순
+            Limit=5
+        )
+
+        items = response.get('Items', [])
+        if not items:
+            return ""
+
+        history_lines = []
+        for item in items:
+            date = item.get('date', '')
+            summary = item.get('summary', '')
+            learned = item.get('learnedExpressions', [])
+
+            line = f"- {date}: {summary}"
+            if learned:
+                line += f" (배운 표현: {', '.join(learned[:2])})"
+            history_lines.append(line)
+
+        if history_lines:
+            return f"""
+
+=== RECENT CONVERSATION HISTORY ===
+
+These are summaries of your recent conversations with this user:
+{chr(10).join(history_lines)}
+
+【HOW TO USE THIS】
+1. Reference past conversations naturally: "Last time we practiced business emails..."
+2. Ask follow-up questions: "How did your presentation go?"
+3. Continue building on what was learned: "Remember the expression 'regarding' we learned?"
+4. Don't repeat the same topics unless the user wants to
+"""
+    except Exception as e:
+        print(f"[Chat] Session history load error: {str(e)}")
+
+    return ""
+
+
+def _get_conversation_profile_prompt(settings):
+    """맞춤형 대화 프로필 프롬프트 생성"""
+    profile = settings.get('conversationProfile')
+    if not profile:
+        return ""
+
+    interests = profile.get('interests', [])
+    custom_note = profile.get('customNote', '')
+
+    profile_parts = []
+    if interests:
+        interest_names = [INTEREST_LABELS.get(i, i) for i in interests]
+        profile_parts.append(f"- User's interests: {', '.join(interest_names)}")
+    if custom_note:
+        profile_parts.append(f"- User's note: {custom_note}")
+
+    if profile_parts:
+        return f"""
+
+USER'S PERSONALIZED PROFILE:
+{chr(10).join(profile_parts)}
+
+Use this information to personalize the conversation. Ask about their interests, relate topics to their work or hobbies, and make the conversation more engaging and relevant to them."""
+
+    return ""
+
+
+def _get_custom_scenario_prompt(settings):
+    """커스텀 시나리오 프롬프트 생성"""
+    custom_scenario = settings.get('customScenario')
+    if not custom_scenario:
+        return ""
+
+    scenario_title = custom_scenario.get('title', '')
+    scenario_content = custom_scenario.get('content', '')
+    if scenario_content:
+        return f"""
+
+IMPORTANT - CUSTOM ROLEPLAY SCENARIO:
+The user wants to practice a specific situation. Here are the details:
+Title: {scenario_title}
+Scenario: {scenario_content}
+
+You MUST roleplay this scenario with the user. Start the conversation by setting up the scene and playing the appropriate role (e.g., business partner, waiter, interviewer, hotel receptionist, etc.).
+Make the roleplay realistic and engaging. Guide the user through the scenario naturally.
+If the user makes mistakes, gently correct them while staying in character."""
+
+    return ""
+
+
+def _get_speech_structure_prompt(settings):
+    """발화 구조 가이드 프롬프트 생성"""
+    if not settings.get('speechStructureGuide'):
+        return ""
+
+    structure_type = settings.get('speechStructureType', 'bpr')
+    return SPEECH_STRUCTURE_PROMPTS.get(structure_type, '')
+
+
+def _get_correction_focus_prompt(settings):
+    """교정 집중 모드 프롬프트 생성"""
+    correction_focus = settings.get('correctionFocus')
+    if not correction_focus:
+        return ""
+    return CORRECTION_FOCUS_PROMPTS.get(correction_focus, '')
+
+
+def _get_calendar_prompt(settings):
+    """구글 캘린더 컨텍스트 프롬프트 생성"""
+    calendar_events = settings.get('calendarEvents', [])
+    if not calendar_events:
+        return ""
+
+    kst = timezone(timedelta(hours=9))
+    now = datetime.now(kst)
+    current_time = now.strftime('%H:%M')
+
+    event_lines = []
+    for event in calendar_events[:10]:
+        title = event.get('title', 'No title')
+        start = event.get('start', '')
+        is_all_day = event.get('isAllDay', False)
+
+        if is_all_day:
+            event_lines.append(f"- {title} (All day)")
+        else:
+            try:
+                start_dt = datetime.fromisoformat(start.replace('Z', '+00:00'))
+                start_kst = start_dt.astimezone(kst)
+                time_str = start_kst.strftime('%H:%M')
+                event_lines.append(f"- {time_str}: {title}")
+            except:
+                event_lines.append(f"- {title}")
+
+    if event_lines:
+        return f"""
+
+=== USER'S GOOGLE CALENDAR FOR TODAY ===
+
+Current time: {current_time} (Korea Standard Time)
+
+Today's schedule:
+{chr(10).join(event_lines)}
+
+【HOW TO USE THIS INFORMATION】
+1. You can naturally reference the user's schedule in conversation
+2. Examples:
+   - "I see you have a meeting at 3 PM. Would you like to practice some phrases for that?"
+   - "You seem to have a busy day! How's your morning going?"
+   - "I noticed you have [event] later. Is there anything specific you'd like to practice for that?"
+3. Don't mention ALL events - just reference them naturally when relevant
+4. If the user asks about their schedule, you can help them recall it
+5. Use this to make conversation more personal and relevant
+
+【IMPORTANT】
+- Don't recite the entire schedule unless asked
+- Use this information subtly and naturally
+- If an event seems work-related, you could offer business English practice
+- If it's a social event, casual conversation might be more appropriate
+"""
+
+    return ""
